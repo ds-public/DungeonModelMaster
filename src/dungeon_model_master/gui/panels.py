@@ -5,7 +5,7 @@ import datetime
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
-	QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+	QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
 	QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -15,6 +15,7 @@ from ..assets.store import parse_target
 from ..errors import ToolError
 from . import theme, tips
 from .canvas import thumbnail
+from .qt_dialogs import ColorDialog
 from .session import LABELED
 
 KIND_NAMES = {"parts": "パーツ", "textures": "テクスチャ", "animations": "アニメーション", "particles": "パーティクル"}
@@ -242,7 +243,7 @@ class ColorButton(QPushButton):
 		self.setStyleSheet(f"background: {value}; color: {'white' if dark else 'black'}; border: 1px solid #666;")
 
 	def _pick(self):
-		color = QColorDialog.getColor(QColor(self.value), self, "色")
+		color = ColorDialog.getColor(QColor(self.value), self, "色")
 		if color.isValid():
 			self.changed.emit(color.name().upper())
 

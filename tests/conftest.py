@@ -10,6 +10,20 @@ from dungeon_model_master.cli.main import main
 PROJECT = Path(__file__).resolve().parent.parent
 
 
+@pytest.fixture(scope="session", autouse=True)
+def isolated_session(tmp_path_factory):
+	"""試験の後始末で遅れて閉じる画面も、利用者の設定に書かないようにする。"""
+	with pytest.MonkeyPatch.context() as patch:
+		patch.setenv("DMM_SYSTEM", str(tmp_path_factory.mktemp("session") / ".system"))
+		yield
+
+
+@pytest.fixture(autouse=True)
+def isolated_system(tmp_path_factory, monkeypatch):
+	"""利用者の設定を読み書きしない。"""
+	monkeypatch.setenv("DMM_SYSTEM", str(tmp_path_factory.mktemp("system") / ".system"))
+
+
 @pytest.fixture
 def root(tmp_path):
 	"""見本のセットの複製。元のファイルには触れない。"""

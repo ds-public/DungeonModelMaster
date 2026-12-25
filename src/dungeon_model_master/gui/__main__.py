@@ -6,13 +6,14 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ..assets.store import Store
 from ..errors import ToolError
 from . import placement, theme
+from .preferences import preferences
 from .session import Session
 from .tips import Tips
 from .window import MainWindow
@@ -48,8 +49,8 @@ def main(argv=None):
 	args = parser.parse_args(argv)
 	separate()
 	app = QApplication(sys.argv[:1])
-	# 配色と TIPS は、データの場所によらず、利用者ごとに覚える
-	settings = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "DungeonModelMaster", "DungeonModelMaster")
+	# 配色と TIPS は、データの場所によらず、ツールのフォルダに覚える
+	settings = preferences()
 	prepare(app, settings.value("theme", theme.DEFAULT, str))
 	Tips.enabled = settings.value("tips", True, bool)
 

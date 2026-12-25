@@ -5,7 +5,6 @@
 """
 
 import copy
-import tempfile
 import threading
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from ..assets import formats, history, jsonio, lock
 from ..assets.store import Target, check, parse_target
 from ..errors import ToolError
 from ..texture import images
+from ..system_folder import temporary
 
 POLL = 400
 SAVE_DELAY = 500
@@ -29,7 +29,7 @@ class Comparison:
 
 	def __init__(self, store, first, last, name, label):
 		self.label = label
-		self.folder = tempfile.TemporaryDirectory(prefix="dmm-", ignore_cleanup_errors=True)
+		self.folder = temporary()
 		try:
 			states = history.before(store, first), history.contents(store, history.load(store, last)["files"])
 			self.stores = [compare.recreate(store, Path(self.folder.name) / side, files, name) for side, files in zip(("before", "after"), states)]
@@ -116,7 +116,7 @@ class Session(QObject):
 	def _stage(self, files, text, message):
 		"""files を画面の内容にする。ファイルには書かない。"""
 		def build():
-			folder = tempfile.TemporaryDirectory(prefix="dmm-", ignore_cleanup_errors=True)
+			folder = temporary()
 			try:
 				now = history.scan(self.disk)
 				store = changes.draft(self.disk, files, folder.name) if files != now else self.disk
@@ -161,7 +161,7 @@ class Session(QObject):
 				raise ToolError("format_invalid", issues[0]["message"], str(target), issues)
 			now = history.scan(self.disk)
 			if self.store is self.disk:
-				folder = tempfile.TemporaryDirectory(prefix="dmm-", ignore_cleanup_errors=True)
+				folder = temporary()
 				try:
 					self.store, self.folder = changes.draft(self.disk, now, folder.name, False), folder
 				except BaseException:

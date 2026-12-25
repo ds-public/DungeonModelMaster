@@ -4,7 +4,6 @@
 """
 
 import shutil
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +15,7 @@ from .assets import history, jsonio, links
 from .assets.editing import differences
 from .errors import ToolError
 from .shape import effects, parts
+from .system_folder import temporary
 from .texture import images
 
 
@@ -111,7 +111,7 @@ def compare(store, target, number=None, variant=None, size=768, layer="color"):
 			raise ToolError("no_history", "この対象を変更した履歴がありません", str(target))
 		number = last["number"]
 	before = history.before(store, number)
-	with tempfile.TemporaryDirectory(prefix="dmm-") as root:
+	with temporary() as root:
 		old = recreate(store, Path(root) / "old", before, target.set) if before else None
 		new = recreate(store, Path(root) / "new", now, target.set)
 		if not (new.exists(target) or old and old.exists(target)):
