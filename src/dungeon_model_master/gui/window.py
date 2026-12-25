@@ -1,0 +1,639 @@
+"""メイン画面と、AI の作業中に操作を止める覆い。"""
+
+import datetime
+import time
+
+from dungeon_kit.render import Renderer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QActionGroup, QColor, QPainter
+from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
+
+from ..assets.store import Target
+from ..errors import ToolError
+from ..shape.parts import lively
+from . import placement, theme, tips
+from .canvas import DungeonCanvas, PartCanvas, TextureCanvas
+from .panels import AssetList, HistoryPanel, LabelBar, LightPanel, MapPanel, scroll
+from .session import BACKUPS
+from .tips import Tips
+
+STALE = 600
+BLOCKED = {
+	QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseMove, QEvent.Type.Wheel, QEvent.Type.KeyPress, QEvent.Type.KeyRelease,
+	QEvent.Type.ShortcutOverride, QEvent.Type.Shortcut, QEvent.Type.ContextMenu, QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop, QEvent.Type.InputMethod,
+	QEvent.Type.TouchBegin, QEvent.Type.TouchUpdate, QEvent.Type.TouchEnd, QEvent.Type.TabletPress, QEvent.Type.TabletMove, QEvent.Type.TabletRelease,
+}
+
+
+class Guard(QObject):
+	"""作業中は、許した部品のほかへの入力をすべて捨てる。"""
+
+	def __init__(self, allowed):
+		super().__init__()
+		self.allowed, self.active = allowed, False
+
+	def eventFilter(self, target, event):
+		if not self.active or event.type() not in BLOCKED:
+			return False
+		# ショートカットは部品以外に届く。マウスとキーは、窓を経て部品に届いた時点で止める
+		if event.type() == QEvent.Type.Shortcut:
+			return True
+		return isinstance(target, QWidget) and target not in self.allowed
+
+
+class Overlay(QWidget):
+	"""画面全体を暗くし、作業中であることを示す。"""
+
+	def __init__(self, parent, release):
+		super().__init__(parent)
+		self.title = QLabel("作業中", alignment=Qt.AlignmentFlag.AlignCenter)
+		self.title.setStyleSheet("font-size: 40px; font-weight: bold; color: white;")
+		self.text = QLabel("", alignment=Qt.AlignmentFlag.AlignCenter, wordWrap=True)
+		self.text.setStyleSheet("font-size: 18px; color: white;")
+		self.elapsed = QLabel("", alignment=Qt.AlignmentFlag.AlignCenter, wordWrap=True)
+		self.elapsed.setStyleSheet("font-size: 14px; color: #CCCCCC;")
+		self.ask = QPushButton("強制解除", clicked=lambda: self._confirm(True))
+		self.yes = QPushButton("解除する", clicked=release)
+		self.no = QPushButton("やめる", clicked=lambda: self._confirm(False))
+		line = QHBoxLayout()
+		line.addStretch()
+		for w in (self.ask, self.yes, self.no):
+			w.setMinimumSize(120, 34)
+			w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+			line.addWidget(w)
+		line.addStretch()
+		box = QVBoxLayout(self)
+		box.addStretch()
+		for w in (self.title, self.text, self.elapsed):
+			box.addWidget(w)
+		box.addSpacing(24)
+		box.addLayout(line)
+		box.addStretch()
+		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+		self.work, self.confirming = None, False
+		self.clock = QTimer(self, interval=500, timeout=self.refresh)
+		self.hide()
+
+	def paintEvent(self, event):
+		QPainter(self).fillRect(self.rect(), QColor(0, 0, 0, 185))
+
+	def start(self, work=None, text=""):
+		"""work は AI の作業状態。GUI 自身の処理を待つときは text だけを渡す。"""
+		if not self.isVisible():
+			self.confirming = False
+		self.work = work
+		self.title.setText("作業中" if work else "お待ちください")
+		self.text.setText(work["text"] if work else text)
+		self.setGeometry(self.parentWidget().rect())
+		self.show()
+		self.raise_()
+		self.setFocus()
+		self.clock.start()
+		self.refresh()
+
+	def stop(self):
+		self.clock.stop()
+		self.hide()
+
+	def _confirm(self, on):
+		self.confirming = on
+		self.refresh()
+
+	def refresh(self):
+		self.ask.setVisible(self.work is not None and not self.confirming)
+		self.yes.setVisible(self.work is not None and self.confirming)
+		self.no.setVisible(self.work is not None and self.confirming)
+		if self.work is None:
+			self.elapsed.setText("")
+			return
+		now = datetime.datetime.now().astimezone()
+		def since(key):
+			try:
+				return max(0, int((now - datetime.datetime.fromisoformat(self.work[key])).total_seconds()))
+			except (KeyError, ValueError, TypeError):
+				return 0
+		spent, quiet = since("started"), since("updated")
+		text = f"経過 {spent // 60} 分 {spent % 60:02d} 秒"
+		self.stale = quiet >= STALE
+		if self.confirming:
+			text = "AI の作業がまだ続いている場合、解除すると、AI は次の変更で止まります。\n解除しますか？"
+		elif self.stale:
+			text += f"\n最後の変更から {quiet // 60} 分が過ぎています。AI が止まっている場合は、強制解除してください。"
+		self.elapsed.setText(text)
+		self.elapsed.setStyleSheet(f"font-size: 14px; color: {'#FFC860' if self.stale or self.confirming else '#CCCCCC'};")
+		self.ask.setStyleSheet("background: #C86414; color: white; font-weight: bold;" if self.stale else "")
+
+
+class AssetView(QWidget):
+	"""選択中のアセットの種類に合わせて、表示と操作を切り替える。"""
+
+	def __init__(self, session, renderer):
+		super().__init__()
+		self.session = session
+		self.part, self.texture = PartCanvas(session, renderer), TextureCanvas(session, renderer)
+		self.stack = QStackedWidget()
+		self.stack.addWidget(self.part)
+		self.stack.addWidget(self.texture)
+		self.part_bar, self.texture_bar, self.play_bar, self.particle_bar = QWidget(), QWidget(), QWidget(), QWidget()
+		self.labels, self.solid = LabelBar(session), []
+		line = self._line(self.part_bar)
+		for key, text in (("normal", "法線マップ"), ("grid", "格子"), ("wire", "線画"), ("sharp", "くっきり"), ("exported", "書き出したモデルを表示")):
+			box = QCheckBox(text, checked=self.part.options[key])
+			box.toggled.connect(lambda v, key=key: self.part.option(key, v))
+			line.addWidget(box)
+			if key in ("normal", "wire", "exported"):
+				self.solid.append(box)
+		self.flow = QCheckBox("動かす", checked=True)
+		line.addWidget(self.flow)
+		line.addWidget(QPushButton("向きを戻す", clicked=self.part.reset))
+		line.addStretch()
+		line = self._line(self.texture_bar)
+		self.layer = layer = QComboBox()
+		for key, text in (("color", "色"), ("normal", "法線"), ("height", "高さ"), ("lit", "光を当てた見え方")):
+			layer.addItem(text, key)
+		layer.currentIndexChanged.connect(lambda _: self.texture.option("layer", layer.currentData()))
+		self.variant = QComboBox()
+		self.variant.activated.connect(lambda _: self.texture.option("variant", self.variant.currentData()))
+		tile = QCheckBox("2×2 に並べる")
+		tile.toggled.connect(lambda v: self.texture.option("tile", v))
+		for w in (QLabel("表示"), layer, QLabel("絵柄"), self.variant, tile, QPushButton("大きさを戻す", clicked=self.texture.reset)):
+			line.addWidget(w)
+		line.addStretch()
+		line = self._line(self.play_bar)
+		self.play = QPushButton("再生", checkable=True)
+		self.play.toggled.connect(self._play)
+		self.time = QSlider(Qt.Orientation.Horizontal, minimum=0, maximum=1000)
+		self.time.valueChanged.connect(self._seek)
+		self.label = QLabel("0.00 秒")
+		self.label.setMinimumWidth(110)
+		for w, stretch in ((self.play, 0), (self.time, 1), (self.label, 0)):
+			line.addWidget(w, stretch)
+		self.clock = QTimer(self, interval=16, timeout=self._tick)
+		line = self._line(self.particle_bar)
+		self.behavior = QComboBox()
+		self.behavior.activated.connect(lambda _: self._particle("behavior", self.behavior.currentData()))
+		self.shade = shade = QComboBox()
+		for key, text in (("dark", "暗い"), ("gray", "灰色"), ("light", "明るい")):
+			shade.addItem(text, key)
+		shade.currentIndexChanged.connect(lambda _: self._particle("background", shade.currentData()))
+		for w in (QLabel("挙動"), self.behavior, QLabel("背景"), shade):
+			line.addWidget(w)
+		line.addStretch()
+		# パーティクル、流れる絵、既定の動きは終わりがないため、表示している間は動かし続ける
+		self.frozen, self.last = False, None
+		self.stream = QTimer(self, interval=33, timeout=self._flow)
+		box = QVBoxLayout(self)
+		box.setContentsMargins(0, 0, 0, 0)
+		box.setSpacing(0)
+		for w in (self.labels, self.part_bar, self.texture_bar, self.particle_bar):
+			box.addWidget(w)
+		box.addWidget(self.stack, 1)
+		box.addWidget(self.play_bar)
+		self.duration, self.loop = 1.0, False
+		tips.describe(self, tips.VIEW, fields=tips.VIEW_FIELDS)
+		session.selected.connect(lambda _: self.load())
+		session.reloaded.connect(self.load)
+		session.comparisonChanged.connect(self.load)
+		self.load()
+
+	def _line(self, widget):
+		line = QHBoxLayout(widget)
+		line.setContentsMargins(8, 5, 8, 5)
+		line.setSpacing(12)
+		return line
+
+	def load(self):
+		target = self.session.target()
+		kind = target.kind if target else "parts"
+		self.texture_bar.setVisible(kind == "textures")
+		self.part_bar.setVisible(kind != "textures")
+		self.play_bar.setVisible(kind == "animations")
+		self.particle_bar.setVisible(kind == "particles")
+		for box in self.solid:
+			box.setVisible(kind != "particles")
+		self.last = None
+		moving = kind == "particles" or kind == "parts" and target is not None and self._lively(target)
+		self.flow.setVisible(moving)
+		self.stream.start() if moving else self.stream.stop()
+		self.play.setChecked(False)
+		self.stack.setCurrentWidget(self.texture if kind == "textures" else self.part)
+		try:
+			self.labels.load(target)
+			if kind == "textures":
+				self.texture.show_target(target)
+				names = self.texture.variants()
+				if self.texture.variant not in names:
+					self.texture.variant = None
+				self.variant.clear()
+				self.variant.addItem("元の絵", None)
+				for name in names:
+					self.variant.addItem(name, name)
+				self.variant.setCurrentIndex(max(0, self.variant.findData(self.texture.variant)))
+			elif kind == "animations":
+				store = next((s for s in reversed(self.session.stores()) if s.exists(target)), self.session.store)
+				action = target.format.fill(store.load(target))
+				self.duration, self.loop = action["duration"], action["loop"]
+				self.part.show_target(Target(target.set, "parts", action["target"]), target)
+				self.time.setValue(0)
+				self._seek(0)
+			elif kind == "particles":
+				store = next((s for s in reversed(self.session.stores()) if s.exists(target)), self.session.store)
+				names = [b["name"] for b in store.load(target)["behaviors"]]
+				self.behavior.clear()
+				for name in names:
+					self.behavior.addItem(name, name)
+				if self.part.behavior not in names:
+					self.part.behavior = names[0]
+				self.behavior.setCurrentIndex(names.index(self.part.behavior))
+				self.part.show_target(target)
+			else:
+				self.part.show_target(target)
+		except ToolError as e:
+			self.session.failed.emit(e.message)
+
+	def _lively(self, target):
+		"""比べている時点のどれかで、何も指定しなくても動くパーツか。"""
+		try:
+			return any(s.exists(target) and lively(s, target) for s in self.session.stores())
+		except ToolError:
+			return False
+
+	def _particle(self, key, value):
+		setattr(self.part, key, value)
+		self.part.redraw()
+
+	def _flow(self):
+		now = time.monotonic()
+		if self.flow.isChecked() and not self.frozen and self.part.isVisible():
+			# 画面が長く止まった後に、動きが飛ばないようにする
+			self.part.time += min(now - (self.last or now), 0.2)
+			self.part.redraw()
+		self.last = now
+
+	def _seek(self, value):
+		self.part.time = value / 1000 * self.duration
+		self.label.setText(f"{self.part.time:.2f} / {self.duration:.2f} 秒")
+		self.part.redraw()
+
+	def _play(self, on):
+		self.play.setText("停止" if on else "再生")
+		if on:
+			if self.time.value() >= 1000:
+				self.time.setValue(0)
+			self.clock.start()
+		else:
+			self.clock.stop()
+
+	def _tick(self):
+		value = self.time.value() + max(1, round(16 / self.duration))
+		if value >= 1000 and self.loop:
+			value = 0
+		self.time.setValue(min(value, 1000))
+		if value >= 1000:
+			self.play.setChecked(False)
+
+	def canvas(self):
+		return self.stack.currentWidget()
+
+
+class MainWindow(QMainWindow):
+	def __init__(self, session):
+		super().__init__()
+		self.session, self.handing = session, None
+		self.renderer = Renderer((64, 64))
+		self.setWindowTitle("DungeonModelMaster")
+		self.dungeon, self.asset = DungeonCanvas(session, self.renderer), AssetView(session, self.renderer)
+		self.tabs = QTabWidget()
+		self.tabs.addTab(self.asset, "アセット")
+		self.tabs.addTab(self._dungeon_page(), "迷宮")
+		self.tabs.setCurrentIndex(0 if session.view["display"] == "asset" else 1)
+		self.tabs.currentChanged.connect(self._tab)
+		self.assets, self.maps, self.lights, self.history = AssetList(session, self.renderer), MapPanel(session), LightPanel(session), HistoryPanel(session)
+		self.assets.use.connect(self._use)
+		self.settings = QTabWidget()
+		for w, text in ((scroll(self.maps), "迷宮"), (scroll(self.lights), "光と空気"), (self.history, "履歴")):
+			self.settings.addTab(w, text)
+		self.banner = QWidget()
+		self.banner.setStyleSheet("background: #2C4C70; color: white;")
+		self.banner_text = QLabel("")
+		line = QHBoxLayout(self.banner)
+		line.setContentsMargins(10, 5, 10, 5)
+		line.addWidget(self.banner_text, 1)
+		line.addWidget(QPushButton("比較を終える", clicked=session.end_comparison))
+		self.banner.hide()
+		center = QWidget()
+		box = QVBoxLayout(center)
+		box.setContentsMargins(0, 0, 0, 0)
+		box.addWidget(self.banner)
+		box.addWidget(self.tabs, 1)
+		self.split = QSplitter()
+		for w in (self.assets, center, self.settings):
+			self.split.addWidget(w)
+		self.split.setStretchFactor(1, 1)
+		self.split.setSizes([270, 1000, 330])
+		for i in (0, 2):
+			self.split.setCollapsible(i, True)
+		self.split.setCollapsible(1, False)
+		self.setCentralWidget(self.split)
+		self.tabs.setCornerWidget(self._corner())
+		self.info, self.news = QLabel(""), QLabel("")
+		theme.paint(self.news, "color: {notice};")
+		self.statusBar().addWidget(self.info, 1)
+		self.statusBar().addPermanentWidget(self.news)
+		# 押しても、迷宮のキー操作の入力先を変えない
+		self.tips_box = QCheckBox("TIPS", checked=Tips.enabled, focusPolicy=Qt.FocusPolicy.NoFocus)
+		self.tips_box.clicked.connect(self.set_tips)
+		self.statusBar().addPermanentWidget(self.tips_box)
+		self._menus()
+		self.calm = QTimer(self, singleShot=True, interval=15000, timeout=self.news.clear)
+		self.overlay = Overlay(self, session.release)
+		self.guard = Guard({self.overlay.ask, self.overlay.yes, self.overlay.no})
+		QApplication.instance().installEventFilter(self.guard)
+		for canvas in (self.dungeon, self.asset.part, self.asset.texture):
+			canvas.status.connect(lambda text, canvas=canvas: self._status(canvas, text))
+		session.viewChanged.connect(self._changed)
+		session.reloaded.connect(self.dungeon.reload)
+		session.comparisonChanged.connect(self._comparison)
+		session.workChanged.connect(lambda _: self._cover())
+		session.asked.connect(self._asked)
+		session.saved.connect(self._mark)
+		session.busyChanged.connect(lambda _: self._cover())
+		session.failed.connect(lambda text: self._tell(f"エラー: {text}"))
+		session.notice.connect(self._tell)
+		self._describe()
+		self._mark()
+		self._cover()
+
+	def _mark(self):
+		"""未保存の変更の有無を示す。"""
+		dirty = self.session.dirty
+		self.setWindowTitle("DungeonModelMaster" + ("（未保存の変更あり）" if dirty else ""))
+		self.keep.setEnabled(dirty)
+		self.drop.setEnabled(dirty)
+
+	def _drop(self):
+		self.asset.labels.commit()
+		if self._choose("未保存の変更", "保存していない変更を破棄しますか？", "最後に保存した内容に戻します。", "破棄") == 0:
+			self.session.discard()
+
+	def _menus(self):
+		menu = self.menuBar().addMenu("ファイル")
+		self.keep = menu.addAction("保存", self.save)
+		self.keep.setShortcut("Ctrl+S")
+		self.drop = menu.addAction("未保存の変更を破棄…", self._drop)
+		menu.addSeparator()
+		sub, group = menu.addMenu("バックアップ間隔"), QActionGroup(self)
+		self.backup_actions = {}
+		for minutes in BACKUPS:
+			action = self.backup_actions[minutes] = sub.addAction(f"{minutes} 分" if minutes else "無し", lambda minutes=minutes: self.set_backup(minutes))
+			action.setCheckable(True)
+			action.setChecked(minutes == self.session.minutes)
+			group.addAction(action)
+		menu = self.menuBar().addMenu("表示")
+		self.theme_actions, group = {}, QActionGroup(self)
+		for name, text in (("light", "ライトモード"), ("dark", "ダークモード")):
+			action = self.theme_actions[name] = menu.addAction(text, lambda name=name: self.set_theme(name))
+			action.setCheckable(True)
+			action.setChecked(name == theme.current())
+			group.addAction(action)
+		menu.addSeparator()
+		self.tips_action = menu.addAction("TIPS を表示", lambda: self.set_tips(self.tips_action.isChecked()))
+		self.tips_action.setCheckable(True)
+		self.tips_action.setChecked(Tips.enabled)
+
+	def _describe(self):
+		"""部品とメニューに説明を付ける。左右の領域の中身は、それぞれが付ける。"""
+		tips.describe(self, tips.WINDOW)
+		tips.put(self.tips_box, tips.SWITCH)
+		tips.describe_tabs(self.tabs.tabBar(), tips.TABS)
+		tips.describe_tabs(self.settings.tabBar(), tips.PAGES)
+		for i in range(1, self.split.count()):
+			tips.put(self.split.handle(i), tips.BORDER)
+		bar = self.menuBar()
+		for action in bar.actions():
+			action.setToolTip(tips.MENUS[action.text()])
+			tips.describe_menu(action.menu(), tips.MENUS)
+		bar.hovered.connect(lambda action: Tips.shared().hover_bar(bar, action))
+		tips.watch(bar)
+
+	def set_theme(self, name):
+		theme.apply(name)
+		self.theme_actions[name].setChecked(True)
+		self.assets.recolor()
+		self.keep_theme(name)
+
+	def keep_theme(self, name):
+		"""次の起動でも同じ配色にする。入口で差し替える。"""
+
+	def set_backup(self, minutes):
+		"""バックアップの間隔（分）を変える。0 なら、残さず、開いた直後にも尋ねない。"""
+		self.session.guard(minutes)
+		self.backup_actions[self.session.minutes].setChecked(True)
+		self.keep_backup(self.session.minutes)
+
+	def keep_backup(self, minutes):
+		"""次の起動でも同じ間隔にする。入口で差し替える。"""
+
+	def set_tips(self, on):
+		"""メニューとチェックボックスのどちらから切り替えても、両方を揃える。"""
+		Tips.set_enabled(on)
+		self.tips_action.setChecked(on)
+		self.tips_box.setChecked(on)
+		self.keep_tips(on)
+
+	def keep_tips(self, on):
+		"""次の起動でも同じ設定にする。入口で差し替える。"""
+
+	def _dungeon_page(self):
+		page = QWidget()
+		box = QVBoxLayout(page)
+		box.setContentsMargins(0, 0, 0, 0)
+		box.setSpacing(0)
+		line = QHBoxLayout()
+		line.setContentsMargins(8, 5, 8, 5)
+		line.addWidget(QLabel("↑↓ W S 移動　 A D 横移動　 ←→ Q E 旋回　 右ドラッグ 見回す　 R 正面　 Space 扉　 P 再生と停止"), 1)
+		instant = QCheckBox("瞬時に動く")
+		instant.toggled.connect(lambda v: setattr(self.dungeon, "instant", v))
+		line.addWidget(instant)
+		box.addLayout(line)
+		box.addWidget(self.dungeon, 1)
+		return page
+
+	def _corner(self):
+		"""左右の領域を隠す切り替え。"""
+		corner = QWidget()
+		line = QHBoxLayout(corner)
+		line.setContentsMargins(0, 0, 6, 0)
+		for widget, text in ((self.assets, "一覧"), (self.settings, "設定")):
+			box = QCheckBox(text, checked=True)
+			box.toggled.connect(widget.setVisible)
+			line.addWidget(box)
+		return corner
+
+	def _tab(self, index):
+		self.session.set("display", "asset" if index == 0 else "dungeon")
+		if index == 1:
+			self.dungeon.setFocus()
+
+	def _use(self, text):
+		self.maps.assign(text)
+		self.tabs.setCurrentIndex(1)
+
+	def _changed(self, path):
+		if path != "display":
+			if path in ("", "map"):
+				self.dungeon.stop()
+			self.dungeon.redraw()
+
+	def _comparison(self):
+		value = self.session.comparison
+		self.banner.setVisible(value is not None)
+		if value:
+			self.banner_text.setText(f"比較中: {value.label}")
+		self.dungeon.reload()
+
+	def _status(self, canvas, text):
+		if canvas.isVisible():
+			self.info.setText(f"{self.session.view['set'] or ''}  |  {text}")
+
+	def _tell(self, text):
+		self.news.setText(text)
+		self.calm.start()
+
+	def _cover(self):
+		"""AI の作業中と、GUI 自身の処理中は、入力を止める。"""
+		if self.handing and self.session.work["state"] != "requested":
+			# AI が待つのをやめた
+			self.handing.done(0)
+		work, busy = self.session.work, self.session.busy
+		if work["state"] == "active" or busy:
+			if not self.guard.active:
+				self._close_popups()
+				# 覆いより手前に、説明を残さない
+				Tips.shared().hide()
+			self.guard.active = self.dungeon.frozen = self.asset.frozen = True
+			self.dungeon.stop()
+			self.asset.play.setChecked(False)
+			self.overlay.start(work if work["state"] == "active" else None, busy)
+		else:
+			self.guard.active = self.dungeon.frozen = self.asset.frozen = False
+			self.dungeon.redraw()
+			self.overlay.stop()
+			self.dungeon.setFocus()
+
+	def _asked(self):
+		"""AI が作業を始めようとしている。未保存の変更があれば、扱いを尋ねる。"""
+		session = self.session
+		self.asset.labels.commit()
+		if not session.dirty:
+			# 開いているメニューと確認画面は、作業中の表示を出すときに閉じる
+			session.answer(True)
+			return
+		if QApplication.activeModalWidget() or QApplication.activePopupWidget() or QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+			# 操作の途中なら、終わってから次の確認で尋ねる
+			return
+		box = QMessageBox(QMessageBox.Icon.Question, "AI の作業の開始", "AI が作業を始めようとしていますが、保存していない変更があります。\n保存しますか？", parent=self)
+		box.setInformativeText(f"AI の作業: {session.work.get('text', '')}\n\n「保存せずに始める」を選ぶと、保存していない変更は画面から消え、AI は最後に保存した内容から作業します。")
+		box.setTextFormat(Qt.TextFormat.PlainText)
+		keep = box.addButton("保存して始める", QMessageBox.ButtonRole.AcceptRole)
+		drop = box.addButton("保存せずに始める", QMessageBox.ButtonRole.DestructiveRole)
+		box.setEscapeButton(box.addButton("始めさせない", QMessageBox.ButtonRole.RejectRole))
+		box.setDefaultButton(keep)
+		box.setWindowModality(Qt.WindowModality.ApplicationModal)
+		box.finished.connect(lambda _: self._handed(box.clickedButton(), keep, drop))
+		self.handing = box
+		self._show_box(box)
+		QApplication.alert(self)
+
+	def _show_box(self, box):
+		"""答えを待つ間も AI の様子を調べられるよう、開いたまま戻る。"""
+		box.open()
+
+	def _handed(self, clicked, keep, drop):
+		self.handing.deleteLater()
+		self.handing = None
+		if self.session.work["state"] != "requested":
+			self._tell("AI が待つのをやめたため、作業は始まっていません")
+		elif clicked is keep:
+			self.session.answer(self.save())
+		else:
+			self.session.answer(clicked is drop, clicked is drop)
+
+	def save(self):
+		"""保存する。外でも変わっていれば、どちらを残すかを尋ねる。保存できたら True。"""
+		session = self.session
+		self.asset.labels.commit()
+		if not session.dirty:
+			return True
+		if session.save():
+			self._tell("保存しました")
+			return True
+		if session.error.code != "file_changed":
+			return False
+		choice = self._choose("保存", f"画面で変えたファイルが、画面の外でも変わっています。\n{session.error.target or ''}", "どちらを残しますか？", "画面の内容で上書き", "外の内容を読み直す")
+		if choice == 0 and session.save(True):
+			self._tell("画面の内容で上書きしました")
+			return True
+		if choice == 1:
+			session.discard()
+		return False
+
+	def _choose(self, title, text, more, *names, cancel="キャンセル"):
+		"""選んだボタンの番号を返す。やめたら None。"""
+		box = QMessageBox(QMessageBox.Icon.Question, title, text, parent=self)
+		box.setInformativeText(more)
+		roles = (QMessageBox.ButtonRole.AcceptRole, QMessageBox.ButtonRole.DestructiveRole)
+		buttons = [box.addButton(n, r) for n, r in zip(names, roles)]
+		box.setEscapeButton(box.addButton(cancel, QMessageBox.ButtonRole.RejectRole))
+		box.setDefaultButton(buttons[0])
+		box.exec()
+		return next((i for i, b in enumerate(buttons) if b is box.clickedButton()), None)
+
+	def settle(self):
+		"""未保存の変更があれば、保存、破棄、キャンセルを尋ねる。続けてよければ True。"""
+		self.asset.labels.commit()
+		if not self.session.dirty:
+			return True
+		choice = self._choose("未保存の変更", "変更があります。保存しますか？", "破棄すると、最後に保存した後の変更は失われます。", "保存", "破棄")
+		if choice == 0:
+			return self.save()
+		if choice == 1:
+			self.session.discard()
+		return choice == 1
+
+	def offer(self):
+		"""最後に保存した後のバックアップがあれば、読み込むかを尋ねる。画面を開いた直後に呼ぶ。間隔が「無し」なら尋ねない。"""
+		found = None if self.session.work["state"] == "active" or not self.session.minutes else self.session.found_backup()
+		if not found:
+			return
+		more = f"バックアップの日時: {found[0]:%Y/%m/%d %H:%M}\n最後に保存した日時: {found[1]:%Y/%m/%d %H:%M}\n\n読み込んでも、保存するまでファイルは変わりません。"
+		if self._choose("バックアップ", "保存していない変更のバックアップがあります。読み込みますか？", more, "読み込む", cancel="読み込まない") == 0:
+			self.session.load_backup()
+
+	def _close_popups(self):
+		"""開いているメニューと確認画面を、何も選ばずに閉じる。"""
+		for find in (QApplication.activePopupWidget, QApplication.activeModalWidget):
+			for _ in range(10):
+				widget = find()
+				if widget is None:
+					break
+				widget.close()
+
+	def resizeEvent(self, event):
+		super().resizeEvent(event)
+		if hasattr(self, "overlay"):
+			self.overlay.setGeometry(self.rect())
+
+	def closeEvent(self, event):
+		if self.session.busy and self.session.presence or not self.settle():
+			# 用意の途中で閉じると、変更の有無を確かめられない
+			event.ignore()
+			return
+		QApplication.instance().removeEventFilter(self.guard)
+		try:
+			placement.remember(self, self.session.store)
+		except ToolError as e:
+			# 大きさを残せなくても、閉じられるようにする
+			self.session.failed.emit(e.message)
+		self.session.close()
+		super().closeEvent(event)

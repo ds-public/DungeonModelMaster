@@ -1,0 +1,539 @@
+"""迷宮のプレビュー。確認用のマップ、表示設定、セットのパーツを並べた場面。CLI と GUI で共有する。"""
+
+import copy
+from dataclasses import dataclass, field
+
+import numpy as np
+from dungeon_kit import air, boards, daytime, particle
+from dungeon_kit import animation as motion
+from dungeon_kit.dungeon import DEEP, STEP, YAW, Assignment, Grid, Item, Openings, arrange, edge_key, viewpoint
+from dungeon_kit.mesh import placement
+from dungeon_kit.render import LAMPS, Camera, Lamp, Lighting, Look, flowing
+from PIL import Image
+
+from .assets import formats, jsonio
+from .assets.fields import Choice, Color, Flag, Name, Record, Sequence, Text
+from .assets.formats import integer, number, part_ref, record, vector
+from .assets.store import Target
+from .errors import ToolError
+from .shape import effects, parts
+from .texture import images
+
+
+@dataclass(frozen=True)
+class Fitting:
+	"""灯りや飾り。slot は割り当ての枠。side を指定すると、その壁の表面に付け、x は右へ、y は床からの高さとする。
+
+	side がなければ床に置き、x と z はマスの中央からの距離とする。action は再生するアニメーションか挙動の名前で、省くと最初のもの。
+	on は、付ける相手の枠と取り付け位置の名前。相手と同じ場所を指定すると、取り付け位置の分だけずらして置く。
+	"""
+
+	slot: str
+	cell: tuple
+	side: str = ""
+	x: float = 0.0
+	y: float = 0.0
+	z: float = 0.0
+	turn: float = 0.0
+	action: str | None = None
+	on: tuple = ()
+
+
+@dataclass(frozen=True)
+class Map:
+	title: str
+	grid: Grid
+	start: tuple
+	objects: tuple = ()
+	ceiling: bool = True
+	pitch: float = 0.0
+	openings: Openings = Openings()
+	fittings: tuple = ()
+	# 環境光の異なるマス。マス → (色, 明るさ)
+	zones: dict = field(default_factory=dict)
+
+
+_OPENINGS = Openings(pits=((1, 2), (3, 2)), bridges={(2, 2): "N"}, shafts=((2, 2),), grates=((0, 2),), stairs_up={(1, 0): "N"}, stairs_down={(3, 0): "N"})
+
+def _torch(cell, side, action=None):
+	"""壁の松明。台座と炎を、別々に置く。"""
+	return Fitting("torch", cell, side, y=2.4), Fitting("fire", cell, side, y=2.4, action=action, on=("torch", "fire"))
+
+
+# objects の x と z は、マスの中央からの距離（m）
+MAPS = {
+	"corridor": Map("通路", Grid.parse(["....", ".###", ".###", ".###", ".###", ".###", ".###"], {(0, 2, "S"): "arch"}), (0, 6, 0), ((3, 0, 1.2, 1.2, 20),)),
+	"junction": Map("分かれ道", Grid.parse(["##.##", "##.##", ".....", "##.##", "##.##", "##.##"], {(2, 2, "S"): "arch", (2, 2, "E"): "arch"}), (2, 4, 0)),
+	"room": Map("小部屋", Grid.parse(["#...#", "#...#", "#...#", "##.##", "##.##"], {(2, 2, "S"): "arch", (1, 0, "S"): "wall"}), (2, 3, 0),
+		((3, 0, 1.4, -1.3, 10), (3, 0, 0.4, -1.5, -15), (1, 2, -1.5, -0.4, 90))),
+	"doors": Map("扉のある部屋", Grid.parse(["##.##", "#...#", "#...#", "##.##", "##.##"], {(2, 2, "S"): "door", (2, 1, "N"): "door", (3, 1, "E"): "door"}), (2, 4, 0), ((1, 1, -1.4, -1.4, 30), (1, 2, -1.3, 1.3, 90))),
+	"hall": Map("天井なしの広間", Grid.parse(["....", "....", "....", "....", "#.##"], {(1, 3, "S"): "arch", (2, 1, "E"): "wall"}), (1, 3, 20), ((3, 0, 1.2, -1.2, 10), (0, 0, -1.3, -1.2, 45)), ceiling=False, pitch=12.0),
+	"openings": Map("穴と階段", Grid.parse(["#.#.#", ".....", ".....", ".....", "##.##"], blocked=(*_OPENINGS.pits, *_OPENINGS.stairs_up, *_OPENINGS.stairs_down)), (2, 4, 0), pitch=-8.0, openings=_OPENINGS),
+	"decor": Map("灯りと装飾", Grid.parse(["##...", "##...", "....#", "....#", "....#"], {(1, 2, "E"): "wall", (1, 3, "E"): "door", (1, 4, "E"): "wall", (2, 1, "S"): "arch", (3, 1, "S"): "wall"}), (2, 4, 0), fittings=(
+		*_torch((3, 3), "E"), *_torch((3, 2), "N"), *_torch((2, 0), "N"), *_torch((3, 4), "E", ""), *_torch((0, 3), "W"),
+		Fitting("mist", (2, 1)), Fitting("dust", (2, 3)),
+		Fitting("runeFloor", (2, 2)), Fitting("runeFloor", (3, 1)),
+		Fitting("grass", (3, 3), x=1.5, z=-1.5), Fitting("grass", (3, 3), x=1.7, z=0.2, turn=70), Fitting("grass", (3, 2), x=-1.6, z=1.4, turn=150), Fitting("grass", (2, 3), x=-1.6, z=-1.7, turn=220), Fitting("grass", (2, 4), x=-1.6, z=0.4, turn=20),
+		Fitting("decal", (2, 2), "W", x=0.5, y=1.6), Fitting("decal", (3, 2), "E", x=0.4, y=1.7, turn=140), Fitting("decal", (3, 3), x=0.6, z=0.6, turn=60), Fitting("decal", (2, 4), "W", x=0.8, y=3.2, turn=200),
+	), zones={p: ("#5FA8E8", 0.55) for p in ((0, 2), (1, 2), (0, 3), (1, 3), (0, 4), (1, 4))}),
+}
+
+ASSIGN = {
+	"walls": Sequence(Record({"part": part_ref("wall"), "weight": number(1, 0.01, 100)}), 0, 16, formats.OMIT),
+	**{k: part_ref(k) for k in ("doorWall", "door", "pillar", "openingArch", "floor", "ceiling")},
+	"objects": Sequence(part_ref("object"), 0, 16, formats.OMIT),
+	**formats.OPENINGS,
+	**formats.DECOR,
+	**formats.PARTICLES,
+}
+VIEW = Record({
+	"type": Choice(["dungeonView"], "dungeonView"),
+	"formatVersion": Choice([1], 1),
+	"set": Name(formats.OMIT),
+	"selected": Text("", "一覧で選択中の対象"),
+	"display": Choice(["dungeon", "asset"], "dungeon", "人間が見ている画面"),
+	"map": Choice(tuple(MAPS), "corridor"),
+	"camera": record({
+		"cell": Sequence(integer(low=-1000, high=1000), 2, 2, formats.OMIT, "省略時はマップごとの開始位置"),
+		"yaw": number(formats.OMIT, -3600, 3600, "0 が北で、右回り（度）"),
+		"pitch": number(formats.OMIT, -89, 89, "上向きが正（度）"),
+		"height": number(2.0, 0.2, 10, "視点の高さ（m）"),
+		"back": number(1.6, 0, 2.2, "マスの中央から後ろへ下げる距離（m）"),
+		"fov": number(60, 20, 110, "縦の視野（度）"),
+	}),
+	"openDoors": Sequence(Text(), 0, 256, [], "開いている扉。列,行,方角 で表す"),
+	"use": record(ASSIGN, "割り当て。省略した枠はセットの初期割り当てを使う"),
+	"layout": record({
+		"seed": integer(1, 0, 2 ** 31 - 1, "壁の並びと絵柄の番号"),
+		"pillars": Choice(["required", "mixed", "all"], "mixed"),
+		"pillarRatio": number(0.35, 0, 1),
+		"variants": Flag(True, "絵柄違いを混ぜる"),
+		"ceiling": Choice(["auto", "on", "off"], "auto", "auto はマップごとの設定"),
+		"tiers": integer(2, 1, 4, "天井がないときに壁を積む段数"),
+		"doorsOpen": Flag(False),
+	}),
+	"time": Choice(("custom", *daytime.TIMES), "custom", "時間帯。custom は、下の設定をそのまま使う。ほかは、光、フォグ、空、色味に、時間帯の値を重ねる"),
+	"light": record({
+		"on": Flag(True),
+		"kind": Choice(["point", "spot"], "point"),
+		"color": Color("#FFDEA9"),
+		"power": number(1.6, 0, 20, "明るさ"),
+		"range": number(14, 0.5, 50, "届く距離の目安（m）"),
+		"angle": number(38, 5, 80, "スポットの片側の角度（度）"),
+		"offset": vector(3, -5, 5, [0.8, 0.9, 0.6], "視点から見た右、上、前への距離（m）"),
+	}),
+	"ambient": record({"color": Color("#C8E0E0"), "power": number(0.38, 0, 5)}),
+	"sun": record({
+		"on": Flag(False, "太陽や月の光。天井のない場所にだけ当たる"),
+		"color": Color("#FFF4DC"),
+		"power": number(1, 0, 20, "明るさ"),
+		"yaw": number(135, -360, 360, "光の来る方角（度）。0 が北、右回り"),
+		"pitch": number(50, 0, 90, "高さの角度（度）"),
+	}),
+	"fog": record({"on": Flag(True), "color": Color("#000000"), "start": number(5, 0, 200), "end": number(27, 0.1, 500), "reach": number(1, 0.1, 3, "start と end に掛ける倍率")}),
+	"sky": record({
+		"kind": Choice(["dark", "sky", "backdrop"], "dark", "天井のないマップの上側。dark は闇に溶け、sky は空を描く。backdrop は空と背景の絵を描き、遠くのものを絵に溶かす"),
+		"top": Color("#0B1230"),
+		"horizon": Color("#232B42"),
+		"darkStart": number(3.5, 0, 50, "闇に溶け始める高さ（m）"),
+		"darkEnd": number(10, 0.1, 100, "溶けきる高さ（m）"),
+		"mist": number(0.4, 0, 1, "backdrop のとき、遠くのものと背景の絵に、フォグの色を重ねる割合"),
+		"tint": Color("#FFFFFF", "背景の絵に掛ける色"),
+		"layers": Sequence(Record({
+			"texture": Name(doc="セットのテクスチャ"),
+			"bottom": number(0, -90, 200, "下端の高さ（m）。far なら地平からの角度（度）"),
+			"top": number(8, -90, 200, "上端の高さ"),
+			"repeat": integer(0, 0, 64, "1 周で繰り返す数。0 なら絵の縦横比から決め、90 度ごとに同じ絵にする"),
+			"turn": number(0, -360, 360, "回す角度（度）"),
+			"color": Color("#FFFFFF", "絵に掛ける色"),
+			"haze": number(0, 0, 1, "フォグの色を重ねる割合"),
+			"far": Flag(False, "山や雲など、はるか遠くの絵。高さを角度で指定する"),
+		}), 0, 4, [], "背景の絵。奥から順に並べる"),
+	}),
+	"tone": record({"saturation": number(1, 0, 3, "鮮やかさ"), "brightness": number(1, 0, 3), "contrast": number(1, 0, 3), "tint": Color("#FFFFFF", "画面全体に掛ける色")}),
+	"texture": record({"sharp": Flag(False, "画素をくっきり表示する"), "normal": Flag(True, "法線マップを使う")}),
+})
+
+
+def check_view(value, label):
+	"""表示設定の形式を調べ、既定値を補う。"""
+	issues = []
+	VIEW.check(value, (), issues)
+	if issues:
+		raise ToolError("format_invalid", "表示設定に誤りがあります", label, issues)
+	full = VIEW.fill(value)
+	for low, high, text in ((full["fog"]["start"], full["fog"]["end"], "fog.end は fog.start より大きくしてください"), (full["sky"]["darkStart"], full["sky"]["darkEnd"], "sky.darkEnd は sky.darkStart より大きくしてください")):
+		if low >= high:
+			raise ToolError("format_invalid", text, label)
+	if any(v["bottom"] >= v["top"] for v in full["sky"]["layers"]):
+		raise ToolError("format_invalid", "sky.layers の top は bottom より大きくしてください", label)
+	return full
+
+
+def view_path(store):
+	return store.root / ".dmm" / "view.json"
+
+
+def current_view(store):
+	"""人間が GUI で見ている状態。"""
+	path = view_path(store)
+	if not path.is_file():
+		raise ToolError("no_view", "GUI の表示状態がまだ保存されていません")
+	value = jsonio.load(path, "view.json")
+	check_view(value, "view.json")
+	return value
+
+
+def _rgb(text, power=1.0):
+	return tuple(int(text[i:i + 2], 16) / 255 * power for i in (1, 3, 5))
+
+
+def camera_state(view):
+	"""(マス, 向き, 上下)。省略した値はマップの開始位置から補う。"""
+	place, c = MAPS[view["map"]], view["camera"]
+	return tuple(c.get("cell", place.start[:2])), c.get("yaw", place.start[2]), c.get("pitch", place.pitch)
+
+
+def door_key(text):
+	"""「列,行,方角」を、境界の名前にする。"""
+	try:
+		c, r, side = text.split(",")
+		return edge_key(int(c), int(r), side)
+	except (ValueError, KeyError):
+		return None
+
+
+def has_ceiling(view):
+	return {"auto": MAPS[view["map"]].ceiling, "on": True, "off": False}[view["layout"]["ceiling"]]
+
+
+def lighting(view, look, ahead, right, eye):
+	"""(光の設定, 背景の色, 空, 色味)。空は、背景の絵を使うなら sky の設定のまま返す。"""
+	view = {**view, **daytime.settings(view, daytime.chosen(view["time"]))}
+	light, ambient, fog, sky = view["light"], view["ambient"], view["fog"], view["sky"]
+	offset = light["offset"]
+	power = light["power"] if light["on"] else 0
+	out = Lighting(eye + right * offset[0] + np.array([0, offset[1], 0]) + ahead * offset[2], _rgb(light["color"], power), light["range"], look,
+		light["angle"] if light["kind"] == "spot" else 0.0, _rgb(ambient["color"], ambient["power"]), _rgb(ambient["color"], ambient["power"] * 0.8))
+	open_sky = not has_ceiling(view)
+	out.deep = DEEP
+	if fog["on"]:
+		out.fog, out.fog_color = (fog["start"], fog["end"]), _rgb(fog["color"])
+	if open_sky:
+		out.sun = air.sun(view["sun"])
+	if open_sky and sky["kind"] == "sky":
+		# 遠くの壁が空に溶けるよう、フォグの色を地平に合わせる
+		out.fog_color = _rgb(sky["horizon"])
+	elif open_sky and sky["kind"] == "dark":
+		out.dark = (sky["darkStart"], sky["darkEnd"])
+	background = out.fog_color
+	above = None if not open_sky or sky["kind"] == "dark" else sky if sky["kind"] == "backdrop" else (_rgb(sky["top"]), _rgb(sky["horizon"]))
+	return out, background, above, air.tone(view["tone"])
+
+
+@dataclass
+class Scene:
+	"""読み込んだパーツと画像を、描画のたびに使い回す。"""
+
+	store: object
+	set_name: str
+	renderer: object
+	warnings: list = field(default_factory=list)
+
+	def __post_init__(self):
+		self.parts, self.meshes, self.textures, self.variants, self.actions = {}, {}, {}, {}, {}
+		self.models, self.finishes, self.clips, self.plants = {}, {}, {}, {}
+		# パーツの名前 → 流れる絵。tiled は、並べて使う画像の名前
+		self.flows, self.tiled = {}, set()
+		self.particles, self.sheets, self.backdrops = {}, {}, {}
+		self.groups = self.doors = self.key = self.closed = None
+
+	def refresh(self):
+		"""ファイルが変わったときに、読み直す。"""
+		self.__post_init__()
+		self.warnings.clear()
+
+	def part(self, name):
+		if name not in self.parts:
+			target = Target(self.set_name, "parts", name)
+			value = self.parts[name] = parts.load(self.store, target)
+			if "shape" in value:
+				self.meshes[name] = parts.make(self.store, target)
+			for texture in parts.switched(self.store, target, value):
+				self._textures(texture)
+			self.flows[name] = parts.flow(self.store, target, value)
+			for texture in self.flows[name]:
+				self.tiled.update(self._textures(texture))
+		return self.parts[name]
+
+	def particle(self, name):
+		if name not in self.particles:
+			value = self.particles[name] = effects.load(self.store, Target(self.set_name, "particles", name))
+			for texture in effects.textures(value):
+				self._textures(texture)
+		return self.particles[name]
+
+	def _textures(self, name):
+		"""絵柄違いを含む画像の名前。"""
+		if name not in self.variants:
+			target = Target(self.set_name, "textures", name)
+			states = images.state(self.store, target)
+			if any(s["state"] == "stale" for s in states):
+				self.warnings.append({"code": "stale", "target": str(target), "message": "設定が変わっています。dmm generate で作り直してください"})
+			self.variants[name] = []
+			look = parts.finish(target.format.fill(self.store.load(target)))
+			for s in states:
+				key = f"{name}_{s['variant']}" if s["variant"] else name
+				data = [images.load(self.store, target, s["variant"], layer) for layer in ("color", "normal")]
+				self.textures[key] = [Image.fromarray(images.to_bytes(a)) for a in (data[0], data[1] * 0.5 + 0.5)]
+				self.finishes[key] = look
+				self.variants[name].append(key)
+		return self.variants[name]
+
+	def names(self, mesh, pick, mix):
+		"""材質名 → 使う画像の名前。mix なら、pick に応じて絵柄違いを選ぶ。"""
+		out = {}
+		for m in mesh.materials:
+			found = self._textures(m)
+			out[m] = found[int(pick * len(found))] if mix else found[0]
+		return out
+
+	def _picture(self, name):
+		"""背景の絵。(テクスチャ, 絵の大きさ)。"""
+		if name not in self.backdrops:
+			self.backdrops[name] = None
+			target = Target(self.set_name, "textures", name)
+			if self.store.exists(target):
+				key = self._textures(name)[0]
+				self.backdrops[name] = self.renderer.texture(self.textures[key][0], around=True), target.format.fill(self.store.load(target))["size"]
+			else:
+				self.warnings.append({"code": "backdrop_missing", "target": self.set_name, "message": f"背景の絵 {name} が見つかりません"})
+		return self.backdrops[name]
+
+	def assignment(self, view):
+		base = Target(self.set_name).format.fill(self.store.load(Target(self.set_name)))
+		use = {**base["preview"], **view["use"]}
+		needed = ("walls", "doorWall", "door", "pillar", "openingArch", "floor", "ceiling", *(formats.OPENINGS if MAPS[view["map"]].openings != Openings() else ()), *dict.fromkeys(f.slot for f in MAPS[view["map"]].fittings))
+		empty = [k for k in needed if not use.get(k)]
+		if empty:
+			self.warnings.append({"code": "unassigned", "target": self.set_name, "message": f"パーツが割り当てられていない枠があります: {'、'.join(empty)}"})
+		return base["cell"], Assignment([(w["part"], w["weight"]) for w in use["walls"]], *(use.get(k) for k in ("doorWall", "door", "pillar", "openingArch", "floor", "ceiling")), use["objects"],
+			self.part(use["floor"]).get("side") if use.get("floor") else None, *(use.get(k) for k in formats.OPENINGS))
+
+	def _fields(self, name):
+		"""カメラを向く板や、揺れる部品を持つか。"""
+		return any(boards.special(i) for i in self.part(name).get("assembly", ()))
+
+	def _planted(self, name):
+		if name not in self.plants:
+			mesh = self.meshes[name]
+			self.plants[name] = self.renderer.plant(mesh), boards.tall(mesh.position)
+		return self.plants[name]
+
+	def _pieces(self, name, change=None):
+		"""(Mesh, 行列) の一覧。change はアニメーションの pose。"""
+		part = self.part(name)
+		if "shape" in part:
+			return [(self.meshes[name], np.eye(4))]
+		out = []
+		for item in part["assembly"]:
+			self.part(item["part"])
+			out.append((self.meshes[item["part"]], motion.node_matrix(item, (change or {}).get(item["node"]))))
+		return out
+
+	def _flows(self, name):
+		"""流れる絵を持つか。"""
+		return any(self.flows[n] for n in (name, *(i["part"] for i in self.part(name).get("assembly", ()))))
+
+	def opening(self, name):
+		"""扉を開くアニメーション。open という名前のものを優先し、なければ先頭のものを使う。"""
+		if name not in self.actions:
+			animations = self.part(name)["animations"]
+			found = [t.format.fill(self.store.load(t)) for t in (Target(self.set_name, "animations", a) for a in animations)]
+			self.actions[name] = next((a for a in found if a.get("action") == "open"), found[0] if found else None)
+		return self.actions[name]
+
+	def clip(self, name, action=None):
+		"""再生し続けるアニメーション。action を省くと、パーツの既定（idle）か、最初にループするもの。なければ None。"""
+		if (name, action) not in self.clips:
+			targets = [Target(self.set_name, "animations", a) for a in self.part(name)["animations"]]
+			found = [t.format.fill(self.store.load(t)) for t in targets]
+			idle = self.part(name).get("idle")
+			self.clips[name, action] = next((a for a in found if a["loop"] and (a["name"] == idle if action is None and idle else action in (None, a.get("action", a["name"])))), None)
+		return self.clips[name, action]
+
+	def _fit(self, place, items, use):
+		"""灯りや飾りを並べる。(Item, 再生するものの名前, パーティクルか) の一覧と、置き換えた床を除いた items を返す。"""
+		size, out = self.cell["size"], []
+		for f in place.fittings:
+			name = use.get(f.slot)
+			if not name:
+				continue
+			x, z = f.cell[0] * size, f.cell[1] * size
+			if f.slot == "runeFloor":
+				items = [i for i in items if not (i.cells == (f.cell,) and self.part(i.part)["kind"] == "floor")]
+				at = placement((x, 0, z))
+			elif f.side:
+				(dx, dz), yaw = STEP[f.side], YAW[f.side]
+				edge = np.array([x + dx * size / 2, 0, z + dz * size / 2])
+				wall = next((self.part(i.part) for i in items if self.part(i.part)["kind"] in ("wall", "doorWall") and np.allclose(i.matrix[:3, 3], edge) and np.allclose(i.matrix[:3, 2], (-dx, 0, -dz))), {})
+				depth = wall.get("surface", wall.get("shape", {}).get("inset", 0.25)) + (0.01 if f.slot == "decal" else 0)
+				at = placement(edge, (0, yaw, 0)) @ placement((f.x, f.y, depth), (0, 0, f.turn))
+			elif f.slot == "decal":
+				at = placement((x + f.x, 0.01, z + f.z), (0, f.turn, 0)) @ placement(angles=(-90, 0, 0))
+			else:
+				at = placement((x + f.x, 0, z + f.z), (0, f.turn, 0))
+			if f.on:
+				mounts = self.part(use[f.on[0]])["mounts"] if use.get(f.on[0]) else []
+				at = at @ placement(next((m["position"] for m in mounts if m["id"] == f.on[1]), (0, 0, 0)))
+			out.append((Item(name, at, 0.0, None, (f.cell,)), f.action, f.slot in formats.PARTICLES))
+		return out, items
+
+	def _build(self, view):
+		place, layout = MAPS[view["map"]], view["layout"]
+		cell, use = self.assignment(view)
+		self.cell = cell
+		items = arrange(place.grid, use, cell["size"], cell["height"], layout["seed"], layout["pillars"], layout["pillarRatio"], has_ceiling(view), layout["tiers"], place.objects, place.openings)
+		base = self.store.load(Target(self.set_name)).get("preview", {})
+		fittings, items = self._fit(place, items, {**base, **view["use"]})
+		self.static, self.doors, self.moving = [], [], []
+		self.lights, self.clouds, count = [], [], {}
+		for item, action, airy in [*((i, None, False) for i in items), *fittings]:
+			spot = item.cells[0]
+			seed = motion.place(*spot, 10 + count.get(spot, 0))
+			if airy:
+				count[spot] = count.get(spot, 0) + 1
+				chosen = particle.behavior(self.particle(item.part), action)
+				if chosen:
+					self.clouds.append((item, chosen, seed))
+					self.lights.extend((item, light, None, 0.0, seed) for light in chosen["lights"])
+				continue
+			if item.door:
+				self.doors.append(item)
+				continue
+			clip, pieces = self.clip(item.part, action), self._pieces(item.part)
+			phase = 0.0
+			if clip and clip["stagger"]:
+				phase = seed % 1000 / 1000 * clip["duration"]
+				count[spot] = count.get(spot, 0) + 1
+			for light in self.part(item.part)["lights"]:
+				self.lights.append((item, light, clip, phase, seed))
+			blend = any(self.finishes[n].alpha == "blend" for mesh, _ in pieces for n in self.names(mesh, 0, False).values())
+			(self.moving if clip or blend or self._flows(item.part) or self._fields(item.part) else self.static).append((item, clip, phase))
+		self.triangles = sum(m.triangles for i, *_ in (*self.static, *self.moving) for m, _ in self._pieces(i.part))
+		self.pictures, self.closed = {}, None
+		self.zones = {p: (_rgb(color, power), _rgb(color, power * 0.8)) for p, (color, power) in place.zones.items()}
+
+	@property
+	def playing(self):
+		"""動き続けるものがあるか。"""
+		return bool(self.groups and (self.clouds or any(clip or self._flows(item.part) or any("sway" in i for i in self.part(item.part).get("assembly", ())) for item, clip, _ in self.moving) or any("flicker" in light for _, light, *_ in self.lights)))
+
+	def _look(self, item):
+		"""置いたものに当たる光を決める (届く点光源の番号, 環境光)。"""
+		zone = next((self.zones[p] for p in item.cells if p in self.zones), None) if len(item.cells) == 1 else None
+		return frozenset(i for i, cells in enumerate(self.reach) if not cells.isdisjoint(item.cells)), zone
+
+	def _light(self, view, closed):
+		"""閉じている扉に合わせて、光の届くマスを求め、動かないパーツを、当たる光ごとにまとめる。"""
+		grid, variants = MAPS[view["map"]].grid, view["layout"]["variants"]
+		self.reach = [grid.lit(*item.cells[0], light["range"], self.cell["size"], closed) for item, light, *_ in self.lights]
+		groups = {}
+		for item, *_ in self.static:
+			groups.setdefault(self._look(item), []).extend((mesh, item.matrix @ m, self.names(mesh, item.pick, variants)) for mesh, m in self._pieces(item.part))
+		self.groups = [(self.renderer.bake(v), k) for k, v in groups.items()]
+		self.closed = closed
+
+	def _model(self, name):
+		"""描画用に 1 度だけ載せたモデル。"""
+		if name not in self.models:
+			self.models[name] = self.renderer.upload(self.meshes[name])
+		return self.models[name]
+
+	def _posed(self, item, change, pictures, variants, look):
+		"""動くパーツを、描画に渡す形にする。"""
+		part = self.part(item.part)
+		for node in part.get("assembly") or [None]:
+			name, state = node["part"] if node else item.part, change.get(node["node"], {}) if node else {}
+			if not state.get("visible", True):
+				continue
+			child = self.part(name)
+			used = {m: pictures[k] for m, k in self.names(self.meshes[name], item.pick, variants).items()}
+			used.update({child["materials"][slot]: pictures[texture] for slot, texture in state.get("material", {}).items()})
+			matrix, used = item.matrix @ (motion.node_matrix(node, state) if node else np.eye(4)), flowing(used, self.flows[name])
+			if boards.special(node):
+				data, top = self._planted(name)
+				self.fields.append((data, boards.row(matrix, node, top)[None], used, look))
+			else:
+				yield self._model(name), matrix, used, look
+
+	def _sprites(self, time, sharp, light, seen):
+		"""粒子を、同じ挙動ごとにまとめて計算する。"""
+		if not self.clouds:
+			return None
+		names = list(dict.fromkeys(t for _, action, _ in self.clouds for e in action["emitters"] for t in e["textures"]))
+		key = tuple(names), sharp
+		if key not in self.sheets:
+			self.sheets[key] = self.renderer.sheet([self.textures[self.variants[n][0]][0] for n in names], sharp)
+		groups, layers = {}, {n: i for i, n in enumerate(names)}
+		for item, action, seed in self.clouds:
+			groups.setdefault((item.part, action["name"]), []).append((item, action, seed, seen(self._look(item))))
+		rows = []
+		for members in groups.values():
+			ambient = [np.multiply(light.sun[1], 0.6) + np.add(*((look.ambient_up, look.ambient_down) if look.ambient_up is not None else (light.ambient_up, light.ambient_down))) / 2 for *_, look in members]
+			rows.append(particle.sprites(members[0][1], time, [m[0].matrix for m in members], [m[2] for m in members], layers, ambient, [m[3].lamps for m in members]))
+		return self.sheets[key], np.concatenate(rows)
+
+	def draw(self, view, openness=None, eye=None, time=0.0):
+		"""openness は扉の境界 → 開き具合（0～1）。eye は (マス, 向き, 上下) で、移動の途中の値も使える。time は再生の時刻（秒）。"""
+		key = jsonio.dumps({k: view[k] for k in ("map", "use", "layout")})
+		if key != self.key:
+			self.warnings.clear()
+			self._build(view)
+			self.key = key
+		sharp, layout = view["texture"]["sharp"], view["layout"]
+		opened = {door_key(t) for t in view["openDoors"]}
+		amounts = {i.door: (openness or {}).get(i.door, 1.0 if layout["doorsOpen"] or i.door in opened else 0.0) for i in self.doors}
+		for item in self.doors:
+			for mesh, _ in self._pieces(item.part):
+				self.names(mesh, 0, False)
+		# 少しでも開いた扉は、光を通す
+		closed = frozenset(k for k, v in amounts.items() if v <= 0)
+		if closed != self.closed:
+			self._light(view, closed)
+		for name, pair in self.textures.items():
+			if (name, sharp) not in self.pictures:
+				self.pictures[name, sharp] = (*(self.renderer.texture(p, sharp, tile=name in self.tiled) for p in pair), self.finishes[name])
+		pictures = {n: p for (n, s), p in self.pictures.items() if s == sharp}
+		cell, yaw, pitch = eye or camera_state(view)
+		camera = view["camera"]
+		at, look, ahead, right = viewpoint(*cell, yaw, pitch, self.cell["size"], camera["height"], camera["back"])
+		light, background, sky, tone = lighting(view, look, ahead, right, at)
+		if isinstance(sky, dict):
+			sky = air.sky(sky, light.fog_color, light.fog[1] if light.fog[1] < air.FAR else air.FAR, self._picture)
+		# 視点に近いものから、計算できる数だけを使う
+		near = sorted(range(len(self.lights)), key=lambda i: np.linalg.norm(self.lights[i][0].matrix[:3, 3] - at))[:LAMPS]
+		for i in near:
+			item, lamp, clip, phase, seed = self.lights[i]
+			change = motion.pose(clip, time + phase).get(lamp["name"]) if clip else None
+			light.lamps.append(Lamp((item.matrix @ [*lamp["position"], 1])[:3], *particle.lamp(lamp, time, seed, change)))
+
+		def seen(key):
+			lamps, zone = key
+			return Look(*(zone or (None, None)), sum(1 << k for k, i in enumerate(near) if i in lamps))
+		self.fields = []
+		groups = [(baked, np.eye(4), pictures, seen(key)) for baked, key in self.groups]
+		for item, clip, phase in self.moving:
+			groups += self._posed(item, motion.pose(clip, time + phase) if clip else {}, pictures, layout["variants"], seen(self._look(item)))
+		for item in self.doors:
+			action = self.opening(item.part)
+			groups += self._posed(item, motion.pose({**action, "loop": False}, action["duration"] * amounts[item.door]) if action else {}, pictures, layout["variants"], seen(self._look(item)))
+		return self.renderer.draw(groups, Camera(at, look, camera["fov"]), light, background, view["texture"]["normal"], sky, sprites=self._sprites(time, sharp, light, seen), tone=tone, time=time, fields=self.fields)
+
+
+def merge(base, change):
+	"""表示設定に、一部の項目を重ねる。"""
+	out = copy.deepcopy(base)
+	for k, v in change.items():
+		out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else copy.deepcopy(v)
+	return out

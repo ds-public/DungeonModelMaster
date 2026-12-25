@@ -1,0 +1,623 @@
+"""GUI。画面を出さずに、操作と作業中の入力停止を確かめる。"""
+
+import os
+import time
+import types
+from datetime import datetime
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QMimeData, QPoint, QRect, QSettings, QTimer, Qt  # noqa: E402
+from PySide6.QtGui import QAction, QDragEnterEvent, QKeySequence  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox  # noqa: E402
+
+from dungeon_model_master import backup, changes, preview, work  # noqa: E402
+from dungeon_model_master.assets import jsonio  # noqa: E402
+from dungeon_model_master.assets.store import parse_target  # noqa: E402
+from dungeon_model_master.errors import ToolError  # noqa: E402
+from dungeon_model_master.gui import placement, window as windows  # noqa: E402
+from dungeon_model_master.gui.__main__ import chosen  # noqa: E402
+from dungeon_model_master.gui.session import Session  # noqa: E402
+
+from test_shape import gpu, ready  # noqa: E402, F401
+
+pytestmark = pytest.mark.skipif(not gpu(), reason="この環境では OpenGL 3.3 を使えない")
+S = "stone_ruins"
+
+
+@pytest.fixture(scope="session")
+def app():
+	return QApplication.instance() or QApplication([])
+
+
+def wait(condition, seconds=20):
+	limit = time.monotonic() + seconds
+	while not condition():
+		assert time.monotonic() < limit, "時間内に終わらない"
+		# qWait は待つ間も実行権を手放さず、裏の処理が進まない
+		QApplication.processEvents()
+		time.sleep(0.01)
+
+
+@pytest.fixture
+def gui(ready, store, app, monkeypatch):
+	ready("work", "end")
+	errors = []
+	monkeypatch.setattr("sys.excepthook", lambda *a: errors.append(a))
+	session = Session(store)
+	session.failed.connect(errors.append)
+	window = windows.MainWindow(session)
+	window.resize(1000, 640)
+	session.start()
+	# 同じプロセスで AI のコマンドを動かすため、待つ間に画面の確認を進める
+	monkeypatch.setattr(work, "pause", session.poll)
+	window.show()
+	QTest.qWait(50)
+	yield window
+	window._choose = lambda *a, **k: 1
+	window.close()
+	window.deleteLater()
+	QTest.qWait(10)
+	assert errors == []
+
+
+def key(canvas, *codes):
+	for code in codes:
+		QTest.keyClick(canvas, code)
+
+
+def test_walk(gui):
+	s, canvas = gui.session, gui.dungeon
+	canvas.instant = True
+	s.choose_map("doors")
+	assert canvas.where() == ((2, 4), 0, 0)
+	key(canvas, Qt.Key.Key_Up, Qt.Key.Key_W)
+	# 閉じた扉は通れず、開くと通れる
+	assert canvas.where()[0] == (2, 3)
+	key(canvas, Qt.Key.Key_Space, Qt.Key.Key_Up)
+	assert canvas.where()[0] == (2, 2) and s.view["openDoors"] == ["2,3,N"]
+	key(canvas, Qt.Key.Key_A)
+	assert canvas.where()[:2] == ((1, 2), 0)
+	key(canvas, Qt.Key.Key_A, Qt.Key.Key_E, Qt.Key.Key_Right)
+	assert canvas.where()[:2] == ((1, 2), -180) or canvas.where()[:2] == ((1, 2), 180)
+	key(canvas, Qt.Key.Key_Q, Qt.Key.Key_S)
+	assert canvas.where()[0] == (1, 2)
+	canvas.drag(Qt.MouseButton.RightButton, 40, -40)
+	assert canvas.where()[1:] == (100, 10)
+	key(canvas, Qt.Key.Key_R)
+	assert canvas.where()[1:] == (90, 0)
+
+
+def test_animated_move(gui):
+	canvas = gui.dungeon
+	key(canvas, Qt.Key.Key_Up)
+	assert canvas.travel and canvas.where()[0] == (0, 5)
+	# 動いている間の入力は無視する
+	key(canvas, Qt.Key.Key_Up)
+	assert canvas.where()[0] == (0, 5)
+	wait(lambda: canvas.travel is None, 3)
+	key(canvas, Qt.Key.Key_Left)
+	start, end, _ = canvas.travel
+	assert abs(end[1] - start[1]) == 90
+
+
+def test_view_is_shared(gui, ready, store):
+	s = gui.session
+	s.choose_map("room")
+	s.set("fog.end", 19.0)
+	s.select(f"{S}/parts/pillar")
+	gui.tabs.setCurrentIndex(0)
+	wait(lambda: not s.saver.isActive(), 3)
+	value = ready("view")[1]["data"]["view"]
+	assert (value["map"], value["fog"]["end"], value["selected"], value["display"], value["set"]) == ("room", 19.0, f"{S}/parts/pillar", "asset", S)
+	assert ready("render", "dungeon", "--view", "current", "--size", "96x64")[0] == 0
+	assert Session(store).view == s.view
+
+
+def test_settings(gui):
+	s = gui.session
+	gui.lights.loaders["fog.start"][0].setValue(40)
+	assert s.view["fog"]["start"] == 40 and s.view["fog"]["end"] == 40.5 and gui.lights.loaders["fog.end"][0].value() == 40.5
+	s.save_preset("夜")
+	s.apply_preset()
+	assert s.view["fog"] == {"on": True, "color": "#000000", "start": 5, "end": 27, "reach": 1}
+	s.apply_preset("夜")
+	assert s.view["fog"]["start"] == 40
+	s.delete_preset("夜")
+	assert s.presets() == {}
+	preview.check_view({k: v for k, v in s.view.items()}, "x")
+
+
+def test_assignment(gui):
+	s, maps = gui.session, gui.maps
+	check, rate = maps.rates["wall_brick"]
+	check.setChecked(True)
+	wait(lambda: len(s.view["use"].get("walls", [])) == 3, 3)
+	maps.rates["wall_brick"][1].setValue(5)
+	wait(lambda: {"part": "wall_brick", "weight": 5.0} in s.view["use"]["walls"], 3)
+	gui._use(f"{S}/parts/wall_brick")
+	assert s.view["use"]["walls"] == [{"part": "wall_brick", "weight": 1}] and gui.tabs.currentIndex() == 1
+	maps.rates["wall_brick"][0].setChecked(False)
+	QTest.qWait(30)
+	assert s.view["use"]["walls"] == [{"part": "wall_brick", "weight": 1}] and maps.rates["wall_brick"][0].isChecked()
+	gui._use(f"{S}/parts/portcullis")
+	assert maps.combos["door"].currentData() == "portcullis"
+	QTest.qWait(50)
+	assert all(not isinstance(p, str) for p in gui.dungeon.pictures)
+	s.set("use", {})
+	assert maps.combos["door"].currentData() is None
+
+
+def test_asset_view(gui, ready):
+	s, view = gui.session, gui.asset
+	ready("export", S)
+	ready("work", "end")
+	s.poll()
+	gui.tabs.setCurrentIndex(0)
+	for target in s.store.targets(S):
+		if target.kind in ("parts", "textures", "animations"):
+			s.select(str(target))
+			view.canvas().grab()
+			assert view.canvas().pictures and not isinstance(view.canvas().pictures[0], str), (target, view.canvas().pictures)
+	s.select(f"{S}/animations/door_open")
+	first = view.part.grab().toImage()
+	view.play.setChecked(True)
+	wait(lambda: not view.play.isChecked(), 8)
+	assert view.part.time == pytest.approx(view.duration) and view.part.grab().toImage() != first
+	s.select(f"{S}/parts/chest")
+	for name in ("exported", "wire", "sharp"):
+		view.part.option(name, True)
+		view.part.grab()
+		assert not isinstance(view.part.pictures[0], str)
+	s.select(f"{S}/textures/wall_stone")
+	for name, value in (("layer", "lit"), ("variant", "b"), ("tile", True)):
+		view.texture.option(name, value)
+		view.texture.grab()
+		assert not isinstance(view.texture.pictures[0], str)
+
+
+def test_list(gui):
+	items = gui.assets
+	items.search.setText("pillar")
+	assert [i.text().split()[0] for i in items._each() if not i.isHidden()] == ["pillar", "pillar_stream"]
+	items.search.clear()
+	items.kind.setCurrentIndex(items.kind.findData("animations"))
+	assert len([i for i in items._each() if not i.isHidden()]) == 6
+
+
+def test_changes_are_noticed(gui, ready):
+	s = gui.session
+	ready("work", "begin", "柱を調整中")
+	wait(lambda: gui.overlay.isVisible(), 1)
+	assert gui.overlay.text.text() == "柱を調整中"
+	ready("set", f"{S}/parts/pillar", "description=new")
+	ready("work", "end")
+	wait(lambda: not gui.overlay.isVisible(), 1)
+	assert "pillar" in gui.news.text()
+	row = next(i for i in gui.assets._each() if i.text().startswith("pillar"))
+	assert "更新" in row.text()
+	s.select(f"{S}/parts/pillar")
+	assert "更新" not in row.text()
+
+
+def test_everything_is_blocked_while_working(gui, ready):
+	s = gui.session
+	hits = []
+	action = QAction("x", gui, shortcut=QKeySequence("Ctrl+K"), triggered=lambda: hits.append("shortcut"))
+	gui.addAction(action)
+	menu = QMenu(gui)
+	menu.addAction("y")
+	menu.popup(gui.mapToGlobal(QPoint(50, 50)))
+	before = dict(s.view["camera"])
+	ready("work", "begin", "x")
+	s.poll()
+	assert gui.overlay.isVisible() and not menu.isVisible()
+	assert gui.overlay.geometry() == gui.rect()
+	key(gui.dungeon, Qt.Key.Key_Up, Qt.Key.Key_Space)
+	key(gui, Qt.Key.Key_Tab)
+	QTest.keyClick(gui, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+	tab = gui.tabs.currentIndex()
+	QTest.mouseClick(gui.tabs.tabBar(), Qt.MouseButton.LeftButton, pos=gui.tabs.tabBar().tabRect(0).center())
+	QTest.mouseClick(gui.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, gui.tabs.tabBar().mapTo(gui, gui.tabs.tabBar().tabRect(0).center()))
+	drop = QDragEnterEvent(QPoint(5, 5), Qt.DropAction.CopyAction, QMimeData(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+	assert QApplication.sendEvent(gui.dungeon, drop)
+	assert s.view["camera"] == before and gui.tabs.currentIndex() == tab and hits == []
+	ready("work", "end")
+	s.poll()
+	key(gui.dungeon, Qt.Key.Key_Up)
+	assert s.view["camera"] != before
+
+
+def test_release(gui, ready):
+	s, overlay = gui.session, gui.overlay
+	ready("work", "begin", "x")
+	s.poll()
+	def press(button):
+		# 窓を経た実際の経路で押す
+		QTest.mouseClick(gui.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, button.mapTo(gui, button.rect().center()))
+	QTest.qWait(30)
+	press(overlay.ask)
+	QTest.qWait(30)
+	assert overlay.yes.isVisible() and work.read(s.store)["state"] == "active"
+	press(overlay.no)
+	QTest.qWait(30)
+	press(overlay.ask)
+	QTest.qWait(30)
+	press(overlay.yes)
+	assert work.read(s.store)["state"] == "released" and not overlay.isVisible()
+	assert ready("set", f"{S}/parts/pillar", "description=new")[0] == 4
+
+
+def test_stale_work(gui, ready):
+	ready("work", "begin", "x")
+	value = work.read(gui.session.store)
+	jsonio.commit({work.path(gui.session.store): jsonio.dumps({**value, "updated": "2020-01-01T00:00:00+09:00"}).encode()})
+	gui.session.poll()
+	assert gui.overlay.stale and "強制解除してください" in gui.overlay.elapsed.text()
+	ready("work", "note", "y")
+	gui.session.poll()
+	assert not gui.overlay.stale
+
+
+def test_starts_covered(ready, store, app):
+	ready("work", "begin", "x")
+	window = windows.MainWindow(Session(store))
+	window.show()
+	assert window.guard.active and window.overlay.isVisible()
+	window.close()
+
+
+def test_compare_and_restore(gui, ready, snapshot, monkeypatch):
+	s, panel = gui.session, gui.history
+	before = snapshot()
+	ready("work", "begin", "壁を低く")
+	ready("set", f"{S}/parts/wall_plain", "shape.height=3")
+	ready("set", f"{S}/styles/stone_wall", "mortar=#FFFFFF")
+	ready("generate")
+	ready("work", "end")
+	s.poll()
+	after = snapshot()
+	assert panel.works[0]["entries"][0]["work"]["text"] == "壁を低く"
+	assert [e["number"] for e in panel.works[0]["entries"]] == [panel.works[0]["last"], panel.works[0]["first"]]
+	panel.items.setCurrentRow(0)
+	panel._compare()
+	assert gui.guard.active
+	wait(lambda: not s.busy)
+	gui.dungeon.grab()
+	left, right = gui.dungeon.pictures
+	assert left.size() == right.size() and left != right and gui.banner.isVisible() and snapshot() == after
+	folder = s.comparison.folder.name
+	s.end_comparison()
+	assert not os.path.exists(folder) and len(gui.dungeon.session.stores()) == 1
+	monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
+	panel.items.setCurrentRow(0)
+	panel._restore()
+	wait(lambda: not s.busy)
+	# 保存するまで、ファイルは変わらない
+	assert snapshot() == after and s.dirty and "未保存" in gui.windowTitle() and panel.items.item(0).text().startswith("未保存")
+	assert s.store.path(parse_target(f"{S}/parts/wall_plain")).read_bytes() == before[f"assets/{S}/parts/wall_plain.part.json"]
+	panel.items.setCurrentRow(0)
+	assert not panel.compare.isEnabled() and panel.restore.isEnabled()
+	gui.dungeon.grab()
+	assert gui.save() and snapshot() == before and not s.dirty and "未保存" not in gui.windowTitle()
+	assert panel.works[0]["entries"][0]["work"]["text"] == "GUI で復元"
+	panel.items.setCurrentRow(0)
+	panel._restore()
+	wait(lambda: not s.busy)
+	assert gui.save() and snapshot() == after
+
+
+@pytest.fixture
+def staged(gui, ready, snapshot):
+	"""履歴から戻し、まだ保存していない状態。(画面, 保存した内容) を返す。"""
+	ready("set", f"{S}/parts/pillar", "description=new")
+	ready("work", "end")
+	s = gui.session
+	s.poll()
+	s.restore(s.works()[0])
+	wait(lambda: not s.busy)
+	assert s.dirty and list(s.pending) == [f"{S}/parts/pillar.part.json"]
+	return gui, snapshot()
+
+
+def test_close_asks(staged, snapshot, monkeypatch):
+	(gui, saved), asked = staged, []
+	def answer(value):
+		monkeypatch.setattr(gui, "_choose", lambda *a, **k: asked.append(a) or value)
+	answer(None)
+	assert not gui.close() and gui.session.dirty and len(asked) == 1
+	answer(1)
+	assert gui.close() and snapshot() == saved and len(asked) == 2
+
+
+def test_ai_waits_for_answer(staged, ready, snapshot, monkeypatch):
+	"""AI が作業を始める前に、未保存の変更の扱いを選ぶ。"""
+	(gui, saved), s, shown = staged, staged[0].session, []
+	def press(text):
+		def show(box):
+			shown.append(box.text())
+			QTimer.singleShot(0, next(b for b in box.buttons() if b.text() == text).click)
+			box.open()
+		monkeypatch.setattr(gui, "_show_box", show)
+	def pause():
+		s.poll()
+		QApplication.processEvents()
+	monkeypatch.setattr(work, "pause", pause)
+	press("始めさせない")
+	code, out = ready("work", "begin", "x")
+	assert code == 4 and out["errors"][0]["code"] == "work_refused" and s.dirty and snapshot() == saved
+	assert ready("set", f"{S}/parts/pillar", "description=ai")[0] == 4 and snapshot() == saved
+	press("保存せずに始める")
+	assert ready("work", "begin", "x")[1]["data"]["work"]["unsaved"] == "discarded"
+	assert not s.dirty and gui.overlay.isVisible() and snapshot() == saved and len(shown) == 3
+	ready("work", "end")
+	s.poll()
+	s.restore(s.works()[0])
+	wait(lambda: not s.busy)
+	press("保存して始める")
+	assert ready("work", "begin", "y")[0] == 0 and not s.dirty and snapshot() != saved and len(shown) == 4
+	ready("work", "end")
+	s.poll()
+	# 未保存の変更がなければ、尋ねない
+	assert ready("work", "begin", "z")[0] == 0 and len(shown) == 4
+	ready("work", "end")
+	# 答えがなければ、AI が取り下げる
+	ready("set", f"{S}/parts/pillar", "description=again")
+	ready("work", "end")
+	s.poll()
+	s.restore(s.works()[0])
+	wait(lambda: not s.busy)
+	monkeypatch.setattr(gui, "_show_box", lambda box: box.open())
+	with pytest.raises(ToolError, match="答えがありません"):
+		work.begin(s.disk, "x", wait=.3)
+	s.poll()
+	assert gui.handing is None and s.dirty
+
+
+def test_changed_outside(staged, snapshot, monkeypatch):
+	"""画面で変えたファイルが外でも変わっていたら、保存するときに尋ねる。"""
+	(gui, _), s = staged, staged[0].session
+	path = s.disk.path(parse_target(f"{S}/parts/pillar"))
+	path.write_bytes(path.read_bytes().replace(b"new", b"outside"))
+	s.poll()
+	wait(lambda: not s.busy)
+	assert s.dirty and b"outside" not in s.store.path(parse_target(f"{S}/parts/pillar")).read_bytes()
+	monkeypatch.setattr(gui, "_choose", lambda *a, **k: None)
+	with pytest.MonkeyPatch.context() as m:
+		m.setattr(s, "failed", types.SimpleNamespace(emit=lambda *_: None))
+		assert not gui.save() and b"outside" in path.read_bytes()
+		monkeypatch.setattr(gui, "_choose", lambda *a, **k: 0)
+		assert gui.save() and b"outside" not in path.read_bytes() and not s.dirty
+
+
+def test_backup(staged, snapshot, monkeypatch, store):
+	(gui, saved), s, asked = staged, staged[0].session, []
+	path = s.disk.root / ".dmm" / "backup.json"
+	s.backup()
+	assert path.is_file() and s.guarder.interval() == 600000
+	raw, pending = path.read_bytes(), dict(s.pending)
+	s.discard()
+	assert not path.exists() and not s.dirty
+	# 異常終了の後に開いた状態
+	path.write_bytes(raw)
+	def answer(value):
+		monkeypatch.setattr(gui, "_choose", lambda *a, **k: asked.append(a) or value)
+	answer(None)
+	gui.offer()
+	assert len(asked) == 1 and not s.dirty and path.is_file()
+	answer(0)
+	gui.offer()
+	wait(lambda: not s.busy)
+	assert s.pending == pending and snapshot() == saved
+	assert gui.save() and not path.exists() and snapshot() != saved
+	# 保存した日時のほうが新しいものと、壊れたものは使わない
+	path.write_bytes(raw)
+	gui.offer()
+	path.write_bytes(raw.replace(b"/parts/", b"/../../"))
+	assert backup.newer(s.disk) is None
+	path.write_text("{", encoding="utf-8")
+	gui.offer()
+	assert len(asked) == 2
+
+
+def test_backup_interval(gui, monkeypatch):
+	"""間隔は「ファイル」で選ぶ。既定は 10 分。無しなら、残さず、開いた直後にも尋ねない。"""
+	s, asked, kept = gui.session, [], []
+	monkeypatch.setattr(gui, "_choose", lambda *a, **k: asked.append(a))
+	monkeypatch.setattr(gui, "keep_backup", kept.append)
+	menu = next(a.menu() for a in gui.menuBar().actions()[0].menu().actions() if a.text() == "バックアップ間隔")
+	texts = [a.text() for a in menu.actions()]
+	assert texts == ["無し", "5 分", "10 分", "30 分", "60 分"]
+	assert [a.text() for a in menu.actions() if a.isChecked()] == ["10 分"] and all(a.toolTip() for a in menu.actions())
+	s.start() if s.presence is None else None
+	assert s.guarder.isActive() and s.guarder.interval() == 600000
+	for action, minutes in zip(menu.actions()[1:], (5, 10, 30, 60)):
+		action.trigger()
+		assert s.guarder.isActive() and s.guarder.interval() == minutes * 60000
+	menu.actions()[0].trigger()
+	assert not s.guarder.isActive() and [a.text() for a in menu.actions() if a.isChecked()] == ["無し"]
+	assert kept == [5, 10, 30, 60, 0]
+	monkeypatch.setattr(s, "found_backup", lambda: (datetime.now(), datetime.now()))
+	gui.offer()
+	assert not asked
+	menu.actions()[2].trigger()
+	gui.offer()
+	assert len(asked) == 1
+	# 選べない値は、既定とみなす
+	s.guard(7)
+	assert s.minutes == 10 and s.guarder.interval() == 600000
+
+
+def test_backup_setting(tmp_path):
+	settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
+	assert chosen(settings) is None
+	for value, expected in ((0, 0), (30, 30), ("abc", None), ("-5", None)):
+		settings.setValue("backup", value)
+		settings.sync()
+		assert chosen(QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)) == expected
+
+
+def test_one_screen(gui, store):
+	with pytest.raises(ToolError, match="別の画面"):
+		Session(store).start()
+
+
+def test_human_cannot_restore_while_working(ready, store):
+	ready("set", f"{S}/parts/pillar", "description=new")
+	with pytest.raises(ToolError, match="作業中"):
+		changes.save_by_human(store, {f"{S}/parts/pillar.part.json": None}, {}, "x")
+
+
+def test_missing_part_is_dropped(ready, store, app):
+	path = preview.view_path(store)
+	path.parent.mkdir(exist_ok=True)
+	path.write_text('{"type":"dungeonView","set":"stone_ruins","selected":"stone_ruins/parts/none","use":{"door":"none","walls":[{"part":"none"}]}}', encoding="utf-8")
+	s = Session(store)
+	assert s.view["use"] == {} and s.view["selected"] == ""
+	path.write_text("{", encoding="utf-8")
+	assert Session(store).view["map"] == "corridor"
+
+
+def test_empty_project(tmp_path, app):
+	from dungeon_model_master.assets.store import Store
+	window = windows.MainWindow(Session(Store(tmp_path)))
+	window.show()
+	window.grab()
+	assert "セットがありません" in window.dungeon.pictures[0]
+	window.close()
+
+
+def test_reading_does_not_break_saving(tmp_path):
+	"""GUI が開いているファイルも、閉じるまで待って置き換える。"""
+	import threading
+	path = tmp_path / "a.json"
+	path.write_bytes(b"old")
+	handle = open(path, "rb")
+	threading.Timer(0.2, handle.close).start()
+	jsonio.commit({path: b"new"})
+	assert path.read_bytes() == b"new" and [p.name for p in tmp_path.iterdir()] == ["a.json"]
+
+
+def test_window_stays_on_screen():
+	"""拡大率 125% の画面でも、タイトルバーが画面の外に出ない。"""
+	area = QRect(0, 0, 1536, 816)
+	assert placement.initial(area, 1.25) == QRect(128, 48, 1280, 720)
+	assert placement.initial(QRect(1920, 0, 1536, 816), 1.25).x() == 2048
+	assert placement.initial(QRect(0, 0, 1280, 680), 1.0) == QRect(0, 0, 1280, 680)
+	assert placement.fit(QRect(-384, -30, 1600, 874), area) == area
+	assert placement.fit(QRect(1400, 700, 800, 600), area) == QRect(736, 216, 800, 600)
+
+
+def test_window_size_is_restored(store, app):
+	def opened():
+		window = windows.MainWindow(Session(store))
+		placement.show(window, store)
+		return window
+	area = app.primaryScreen().availableGeometry()
+	window = opened()
+	assert area.contains(window.frameGeometry().topLeft())
+	# 試験用の仮想の画面は、ウィンドウの最小の幅より狭い
+	window.setGeometry(area.x(), area.y() + 40, 400, 500)
+	target = window.geometry()
+	assert target.height() == 500
+	window.close()
+	window = opened()
+	assert (window.geometry().size(), window.geometry().y()) == (target.size(), target.y())
+	window.showMaximized()
+	window.close()
+	window = opened()
+	assert window.isMaximized()
+	window.close()
+	# 外した画面の位置や、壊れた記録でも画面内に出す
+	for text in ('{"x": 9000, "y": -5000, "width": 900, "height": 500}', '{"x": "a"}', "{"):
+		placement.path(store).write_text(text, encoding="utf-8")
+		window = opened()
+		assert area.contains(window.frameGeometry().topLeft())
+		window.close()
+
+
+def test_openings_map(gui):
+	"""穴と階段のマップ。穴と階段には入れず、専用の枠に割り当てられる。"""
+	s, canvas, panel = gui.session, gui.dungeon, gui.maps
+	canvas.instant = True
+	s.choose_map("openings")
+	QTest.qWait(30)
+	canvas.grab()
+	key(canvas, Qt.Key.Key_W, Qt.Key.Key_W, Qt.Key.Key_W)
+	assert s.view["camera"]["cell"] == [2, 1]
+	key(canvas, Qt.Key.Key_Q, Qt.Key.Key_W, Qt.Key.Key_E, Qt.Key.Key_W)
+	assert s.view["camera"]["cell"] == [1, 1]
+	assert panel.combos["bridge"].findData("bridge") > 0 and panel.combos["upperWall"].findData("wall_upper") > 0 and panel.combos["stairsUp"].findData("stairs_up") > 0
+	for part, slot in (("stairs_down", "stairsDown"), ("ceiling_grate", "grate"), ("ceiling", "ceiling")):
+		panel.assign(f"stone_ruins/parts/{part}")
+		assert s.view["use"][slot] == part
+	told = []
+	s.failed.disconnect()
+	s.failed.connect(told.append)
+	before = dict(s.view["use"])
+	panel.assign("stone_ruins/parts/floor_side")
+	assert told and s.view["use"] == before
+
+
+@pytest.mark.skipif(not gpu(), reason="この環境では OpenGL 3.3 を使えない")
+def test_decor_keeps_moving(gui):
+	"""灯りと草は動き続け、P で止まる。動くもののないマップでは描き直さない。"""
+	canvas = gui.dungeon
+	gui.tabs.setCurrentIndex(1)
+	gui.session.choose_map("decor")
+	wait(lambda: canvas.time > 0.1)
+	QTest.keyClick(canvas, Qt.Key.Key_P)
+	QTest.qWait(80)
+	still = canvas.time
+	QTest.qWait(120)
+	assert canvas.time == still and "停止中" in canvas.describe() and not canvas.player.isActive()
+	QTest.keyClick(canvas, Qt.Key.Key_P)
+	wait(lambda: canvas.time > still)
+	gui.session.choose_map("corridor")
+	wait(lambda: not canvas.player.isActive())
+
+
+def test_assign_decal(gui):
+	gui.maps.assign(f"{S}/parts/decal_moss")
+	assert gui.session.view["use"]["decal"] == "decal_moss"
+
+
+def test_particle(gui, store):
+	"""選ぶと動き出し、挙動と背景を変えられる。AI の作業中は止まる。"""
+	s, asset, part = gui.session, gui.asset, gui.asset.part
+	gui.tabs.setCurrentIndex(0)
+	s.select(f"{S}/particles/torch_fire")
+	assert asset.particle_bar.isVisible() and not asset.play_bar.isVisible() and not asset.solid[0].isVisible()
+	wait(lambda: part.time > 0.2)
+	assert "粒子" in part.describe() and next(iter(part.models.values())).count > 5
+	asset.flow.setChecked(False)
+	QTest.qWait(80)
+	still = part.time
+	QTest.qWait(120)
+	assert part.time == still
+	asset._particle("background", "light")
+	QTest.qWait(30)
+	assert part.pictures[0].pixelColor(2, 2).lightness() > 100
+	asset.flow.setChecked(True)
+	asset.frozen = True
+	QTest.qWait(120)
+	assert part.time == still
+	asset.frozen = False
+	s.select(f"{S}/parts/torch")
+	assert not asset.particle_bar.isVisible() and asset.solid[0].isVisible() and not asset.stream.isActive()
+
+
+def test_lively_part(gui):
+	"""流れる絵と既定の動きを持つパーツは、選ぶと動き続ける。"""
+	s, asset, part = gui.session, gui.asset, gui.asset.part
+	gui.tabs.setCurrentIndex(0)
+	for name in ("floor_stream", "grass"):
+		s.select(f"{S}/parts/{name}")
+		assert asset.flow.isVisible() and asset.stream.isActive()
+		wait(lambda: part.time > 0.1)
+	s.select(f"{S}/parts/barrel")
+	assert not asset.flow.isVisible() and not asset.stream.isActive()

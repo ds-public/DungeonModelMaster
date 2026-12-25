@@ -1,0 +1,11 @@
+{
+	"name": "DungeonModelMaster.Editor",
+	"rootNamespace": "DungeonModelMaster",
+	"references": [
+		"DungeonModelMaster.Verification"
+	],
+	"includePlatforms": [
+		"Editor"
+	],
+	"autoReferenced": false
+}

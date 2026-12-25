@@ -1,0 +1,513 @@
+"""プレビューの描画面。比較中は、変更前と変更後を左右に並べ、同じ操作で動かす。"""
+
+import math
+import time
+
+import numpy as np
+from dungeon_kit import animation as motion
+from dungeon_kit.dungeon import SIDES, STEP, edge_key
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtWidgets import QSizePolicy, QWidget
+
+from .. import preview
+from ..assets.store import Target
+from ..errors import ToolError
+from ..shape.effects import BACKGROUNDS, Effect
+from ..shape.parts import Model, idle
+from ..texture import images
+
+GAP = 4
+MOVE_TIME = 0.25
+
+
+def to_qimage(image):
+	image = image.convert("RGB")
+	return QImage(image.tobytes(), image.width, image.height, image.width * 3, QImage.Format.Format_RGB888).copy()
+
+
+class Canvas(QWidget):
+	"""画像を作る render を派生側で用意する。表示中のときだけ描き直す。"""
+
+	status = Signal(str)
+
+	def __init__(self, session, renderer):
+		super().__init__()
+		self.session, self.renderer = session, renderer
+		self.pictures, self.error, self.dirty = [], "", True
+		self.setMinimumSize(320, 240)
+		self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+		self.grip = None
+
+	def redraw(self):
+		self.dirty = True
+		self.update()
+
+	def pane(self):
+		"""1 枚の大きさ（画面の画素）。"""
+		count = len(self.session.stores())
+		return (self.width() - GAP * (count - 1)) / count, self.height()
+
+	def paintEvent(self, event):
+		if self.dirty:
+			self.dirty = False
+			self._render()
+		painter = QPainter(self)
+		painter.fillRect(self.rect(), QColor(18, 19, 22))
+		w, h = self.pane()
+		for i, picture in enumerate(self.pictures):
+			area = QRectF(i * (w + GAP), 0, w, h)
+			if isinstance(picture, QImage):
+				self.place(painter, picture, area)
+			else:
+				self._message(painter, area, picture)
+			if len(self.pictures) > 1:
+				self._tag(painter, area, "変更前" if i == 0 else "変更後")
+		self.overlay(painter)
+		painter.end()
+
+	def _render(self):
+		ratio = self.devicePixelRatioF()
+		w, h = self.pane()
+		size = (max(1, round(w * ratio)), max(1, round(h * ratio)))
+		start = time.perf_counter()
+		self.pictures = []
+		for i, store in enumerate(self.session.stores()):
+			try:
+				self.pictures.append(to_qimage(self.render(i, store, size)))
+			except ToolError as e:
+				self.pictures.append(e.message)
+				if len(self.session.stores()) == 1:
+					self.session.again()
+			except (OSError, ValueError, KeyError) as e:
+				self.pictures.append(f"表示できません: {e}")
+				self.session.again()
+		self.elapsed = (time.perf_counter() - start) * 1000
+		self.status.emit(self.describe())
+
+	def describe(self):
+		return f"{self.elapsed:.0f} ms"
+
+	def render(self, index, store, size):
+		raise NotImplementedError
+
+	def place(self, painter, picture, area):
+		painter.drawImage(area, picture)
+
+	def overlay(self, painter):
+		pass
+
+	def _message(self, painter, area, text):
+		painter.setPen(QColor(190, 190, 190))
+		painter.drawText(area.adjusted(24, 24, -24, -24), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
+
+	def _tag(self, painter, area, text):
+		box = QRectF(area.left() + 10, 10, 64, 24)
+		painter.fillRect(box, QColor(0, 0, 0, 170))
+		painter.setPen(QColor(255, 255, 255))
+		painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+
+	def mousePressEvent(self, event):
+		self.setFocus()
+		self.grip = (event.button(), event.position())
+
+	def mouseReleaseEvent(self, event):
+		self.grip = None
+
+	def mouseMoveEvent(self, event):
+		if self.grip:
+			button, last = self.grip
+			self.grip = (button, event.position())
+			moved = event.position() - last
+			self.drag(button, moved.x(), moved.y())
+
+	def drag(self, button, dx, dy):
+		pass
+
+
+class DungeonCanvas(Canvas):
+	"""迷宮の中を歩く表示。"""
+
+	def __init__(self, session, renderer):
+		super().__init__(session, renderer)
+		self.scenes = {}
+		self.swing, self.travel = {}, None
+		self.clock = QTimer(self, interval=15, timeout=self._tick)
+		self.instant = False
+		# 松明や草など、続けて再生するもの。paused は P キー、frozen は AI の作業中
+		self.time, self.last, self.paused, self.frozen = 0.0, None, False, False
+		self.player = QTimer(self, interval=33, timeout=self._play)
+		self.keys = {
+			Qt.Key.Key_Up: lambda: self.walk(0), Qt.Key.Key_W: lambda: self.walk(0), Qt.Key.Key_Down: lambda: self.walk(180), Qt.Key.Key_S: lambda: self.walk(180),
+			Qt.Key.Key_A: lambda: self.walk(-90), Qt.Key.Key_D: lambda: self.walk(90), Qt.Key.Key_Left: lambda: self.turn(-90), Qt.Key.Key_Q: lambda: self.turn(-90),
+			Qt.Key.Key_Right: lambda: self.turn(90), Qt.Key.Key_E: lambda: self.turn(90), Qt.Key.Key_R: self.face, Qt.Key.Key_Space: self.toggle_door, Qt.Key.Key_P: self.toggle_play,
+		}
+
+	def reload(self):
+		self.scenes = {}
+		self.redraw()
+
+	def stop(self):
+		"""動きを打ち切り、最後の状態にする。"""
+		self.clock.stop()
+		self.swing, self.travel = {}, None
+		self.redraw()
+
+	def playing(self):
+		return not self.paused and not self.frozen and self.isVisible() and any(s.playing for s in self.scenes.values())
+
+	def _play(self):
+		"""動くものがある間だけ、時刻を進めて描き直す。"""
+		if not self.playing():
+			self.player.stop()
+			self.last = None
+			return
+		now = time.monotonic()
+		# 画面が長く止まった後に、動きが飛ばないようにする
+		self.time += min(now - (self.last or now), 0.2)
+		self.last = now
+		self.redraw()
+
+	def toggle_play(self):
+		self.paused = not self.paused
+		self.redraw()
+
+	@property
+	def grid(self):
+		return preview.MAPS[self.session.view["map"]].grid
+
+	def where(self):
+		"""(マス, 向き, 上下)。マップにない位置なら開始位置に戻す。"""
+		cell, yaw, pitch = preview.camera_state(self.session.view)
+		if tuple(cell) not in self.grid.cells:
+			self.session.view["camera"].pop("cell", None)
+			cell, yaw, pitch = preview.camera_state(self.session.view)
+		return tuple(cell), yaw, pitch
+
+	def facing(self):
+		return round(self.where()[1] / 90) * 90
+
+	def render(self, index, store, size):
+		name = self.session.view["set"]
+		if name is None:
+			raise ToolError("empty", "セットがありません。AI に作成を依頼してください")
+		key = str(store.root)
+		if key not in self.scenes:
+			self.scenes[key] = preview.Scene(store, name, self.renderer)
+		self.renderer.resize(size)
+		scene = self.scenes[key]
+		image = scene.draw(self.session.view, self._openness(scene), self._eye(), self.time)
+		self.triangles = scene.triangles
+		if self.playing() and not self.player.isActive():
+			self.player.start()
+		return image
+
+	def describe(self):
+		cell, yaw, _ = self.where()
+		text = f"{preview.MAPS[self.session.view['map']].title}  {cell[0]},{cell[1]}  {'北東南西'[round(yaw / 90) % 4]}向き"
+		if self.paused and any(s.playing for s in self.scenes.values()):
+			text += "  |  再生を停止中（P で再開）"
+		notes = [w["message"] for s in self.scenes.values() for w in s.warnings]
+		return "  |  ".join([text, f"三角形 {getattr(self, 'triangles', 0):,}", f"{self.elapsed:.0f} ms", *notes[:1]])
+
+	def _eye(self):
+		if self.travel:
+			start, end, began = self.travel
+			t = min(1.0, (time.monotonic() - began) / MOVE_TIME)
+			t = t * t * (3 - 2 * t)
+			return tuple(tuple(a + (b - a) * t for a, b in zip(x, y)) if isinstance(x, tuple) else x + (y - x) * t for x, y in zip(start, end))
+		return self.where()
+
+	def _openness(self, scene):
+		out = {}
+		for door, (opening, began) in self.swing.items():
+			length = max((scene.opening(i.part) or {"duration": 0.01})["duration"] for i in scene.doors if i.door == door) if scene.doors else 0.01
+			t = min(1.0, (time.monotonic() - began) / length)
+			out[door] = t if opening else 1 - t
+		return out
+
+	def _tick(self):
+		now = time.monotonic()
+		if self.travel and now - self.travel[2] >= MOVE_TIME:
+			self.travel = None
+		lengths = {i.door: (s.opening(i.part) or {"duration": 0.0})["duration"] for s in self.scenes.values() if s.doors for i in s.doors}
+		self.swing = {d: v for d, v in self.swing.items() if now - v[1] < lengths.get(d, 0)}
+		if not self.travel and not self.swing:
+			self.clock.stop()
+		self.redraw()
+
+	def _go(self, cell, yaw, pitch):
+		start = self._eye()
+		camera = self.session.view["camera"]
+		camera.update(cell=list(cell), yaw=round((yaw + 180) % 360 - 180, 2), pitch=round(pitch, 2))
+		if not self.instant:
+			# 近い方へ回る
+			b = start[1] + (camera["yaw"] - start[1] + 180) % 360 - 180
+			self.travel = (start, (tuple(cell), b, camera["pitch"]), time.monotonic())
+			self.clock.start()
+		self.session.changed("camera")
+
+	def walk(self, turn):
+		if self.travel:
+			return
+		(c, r), _, pitch = self.where()
+		facing = self.facing()
+		side = SIDES[round((facing + turn) / 90) % 4]
+		if self.grid.passable(c, r, side, self.closed_doors()):
+			self._go((c + STEP[side][0], r + STEP[side][1]), facing, pitch)
+
+	def turn(self, angle):
+		if not self.travel:
+			cell, _, pitch = self.where()
+			self._go(cell, self.facing() + angle, pitch)
+
+	def face(self):
+		cell, _, _ = self.where()
+		self._go(cell, self.facing(), preview.MAPS[self.session.view["map"]].pitch)
+
+	def doors(self):
+		return {k for k, kind in self.grid.edges.items() if kind == "door"}
+
+	def closed_doors(self):
+		if self.session.view["layout"]["doorsOpen"]:
+			return set()
+		return self.doors() - {preview.door_key(t) for t in self.session.view["openDoors"]}
+
+	def toggle_door(self):
+		(c, r), _, _ = self.where()
+		side = SIDES[round(self.facing() / 90) % 4]
+		key = edge_key(c, r, side)
+		if key not in self.doors() or key in self.swing or self.session.view["layout"]["doorsOpen"]:
+			return
+		opened = {preview.door_key(t) for t in self.session.view["openDoors"]}
+		opening = key not in opened
+		opened = opened | {key} if opening else opened - {key}
+		self.session.view["openDoors"] = [",".join(map(str, k)) for k in sorted(opened)]
+		if not self.instant:
+			self.swing[key] = (opening, time.monotonic())
+			self.clock.start()
+		self.session.changed("openDoors")
+
+	def keyPressEvent(self, event):
+		action = self.keys.get(event.key())
+		if action and event.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier):
+			if not (event.isAutoRepeat() and event.key() == Qt.Key.Key_Space):
+				action()
+		else:
+			super().keyPressEvent(event)
+
+	def drag(self, button, dx, dy):
+		if button != Qt.MouseButton.RightButton or self.travel:
+			return
+		_, yaw, pitch = self.where()
+		camera = self.session.view["camera"]
+		camera["yaw"] = round((yaw + dx * 0.25 + 180) % 360 - 180, 2)
+		camera["pitch"] = round(min(85.0, max(-85.0, pitch - dy * 0.25)), 2)
+		self.session.changed("camera")
+
+	def overlay(self, painter):
+		"""現在地と向きを示す小さな地図。"""
+		grid = self.grid
+		rows = [r for _, r in grid.cells]
+		cols = [c for c, _ in grid.cells]
+		size = min(18.0, 150 / (max(max(rows), max(cols)) + 1))
+		left, top = self.width() - (max(cols) + 1) * size - 18, 18
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+		painter.fillRect(QRectF(left - 8, top - 8, (max(cols) + 1) * size + 16, (max(rows) + 1) * size + 16), QColor(0, 0, 0, 150))
+		closed = self.closed_doors()
+		for c, r in grid.cells:
+			color = QColor(45, 48, 54) if (c, r) in grid.blocked else QColor(92, 96, 104)
+			painter.fillRect(QRectF(left + c * size, top + r * size, size, size), color)
+		for c, r in grid.cells:
+			x, y = left + c * size, top + r * size
+			lines = {"N": ((x, y), (x + size, y)), "S": ((x, y + size), (x + size, y + size)), "W": ((x, y), (x, y + size)), "E": ((x + size, y), (x + size, y + size))}
+			for side, (a, b) in lines.items():
+				kind = grid.edge(c, r, side)
+				if kind in ("wall", "door", "arch"):
+					color = {"wall": QColor(235, 235, 235), "arch": QColor(120, 170, 220), "door": QColor(230, 150, 70) if edge_key(c, r, side) in closed else QColor(120, 200, 120)}[kind]
+					painter.setPen(QPen(color, 2))
+					painter.drawLine(QPointF(*a), QPointF(*b))
+		(c, r), yaw, _ = self._eye()
+		center = QPointF(left + (c + 0.5) * size, top + (r + 0.5) * size)
+		a = math.radians(yaw)
+		points = [QPointF(center.x() + math.sin(a + o) * size * k, center.y() - math.cos(a + o) * size * k) for o, k in ((0, 0.42), (2.5, 0.36), (-2.5, 0.36))]
+		painter.setPen(Qt.PenStyle.NoPen)
+		painter.setBrush(QColor(255, 210, 90))
+		painter.drawPolygon(QPolygonF(points))
+
+
+class PartCanvas(Canvas):
+	"""パーツを周りから見る表示。アニメーションの再生にも使う。"""
+
+	def __init__(self, session, renderer):
+		super().__init__(session, renderer)
+		self.models = {}
+		self.options = {"normal": True, "wire": False, "grid": True, "sharp": False, "exported": False}
+		self.animation, self.time = None, 0.0
+		self.behavior, self.background = None, "dark"
+		self.target = None
+		self.reset()
+
+	def reset(self):
+		self.yaw, self.pitch, self.zoom, self.shift = 30.0, None, 1.0, [0.0, 0.0]
+		self.redraw()
+
+	def show_target(self, target, animation=None):
+		if target != self.target:
+			self.reset()
+		self.target, self.animation, self.time = target, animation, 0.0
+		self.reload()
+
+	def reload(self):
+		self.models = {}
+		self.redraw()
+
+	def option(self, key, value):
+		self.options[key] = value
+		if key == "exported":
+			self.models = {}
+		self.redraw()
+
+	def render(self, index, store, size):
+		if self.target is None:
+			raise ToolError("empty", "左の一覧からパーツを選んでください")
+		key = str(store.root)
+		if key not in self.models:
+			if self.target.kind == "particles":
+				self.models[key] = Effect(self.renderer, store, self.target)
+			elif self.options["exported"]:
+				self.models[key] = Model.from_output(self.renderer, self.session.store.root / "output" / self.target.set, self.target.name)
+			else:
+				self.models[key] = Model.from_store(self.renderer, store, self.target)
+		model = self.models[key]
+		if self.pitch is None:
+			self.pitch = model.pitch
+		self.renderer.resize(size)
+		change = None
+		if self.animation and store.exists(self.animation):
+			action = self.animation.format.fill(store.load(self.animation))
+			change = motion.pose({**action, "loop": False}, min(self.time, action["duration"]))
+		elif self.target.kind == "parts" and (action := idle(store, self.target)):
+			change = motion.pose(action, self.time)
+		o = self.options
+		if isinstance(model, Effect):
+			# 比較中に、片方にしかない挙動を選んでも表示できるようにする
+			names = [b["name"] for b in model.value["behaviors"]]
+			model.behavior = self.behavior if self.behavior in names else names[0]
+			return model.draw(self.yaw, self.pitch, self.zoom, self.shift, sharp=o["sharp"], grid=o["grid"], time=self.time, background=BACKGROUNDS[self.background])
+		return model.draw(self.yaw, self.pitch, self.zoom, self.shift, o["normal"], o["sharp"], o["wire"], o["grid"], change, self.time)
+
+	def describe(self):
+		model = next(reversed(self.models.values()), None)
+		if model is None or self.target is None:
+			return ""
+		w, h, d = model.high - model.low
+		if isinstance(model, Effect):
+			return f"{self.target.name}  |  幅 {w:.2f} × 高さ {h:.2f} × 奥行き {d:.2f} m  |  粒子 {model.count} 個  |  {self.elapsed:.0f} ms"
+		return f"{self.target.name}  |  幅 {w:.2f} × 高さ {h:.2f} × 奥行き {d:.2f} m  |  三角形 {model.triangles:,}  |  {self.elapsed:.0f} ms"
+
+	def drag(self, button, dx, dy):
+		if self.pitch is None:
+			return
+		if button == Qt.MouseButton.LeftButton:
+			self.yaw = (self.yaw - dx * 0.5) % 360
+			self.pitch = min(89.0, max(-89.0, self.pitch + dy * 0.5))
+		elif button == Qt.MouseButton.MiddleButton:
+			model = next(iter(self.models.values()), None)
+			if model is None:
+				return
+			scale = 2 * model.radius / self.height() / self.zoom
+			self.shift[0] += dx * scale
+			self.shift[1] -= dy * scale
+		self.redraw()
+
+	def wheelEvent(self, event):
+		self.zoom = float(np.clip(self.zoom * 1.0015 ** event.angleDelta().y(), 0.3, 12))
+		self.redraw()
+
+	def mouseDoubleClickEvent(self, event):
+		self.reset()
+
+
+class TextureCanvas(Canvas):
+	"""テクスチャの表示。画素の形を確かめられるよう、拡大はぼかさない。"""
+
+	def __init__(self, session, renderer):
+		super().__init__(session, renderer)
+		self.target, self.layer, self.variant, self.tile = None, "color", None, False
+		self.reset()
+
+	def reset(self):
+		self.zoom, self.shift = 1.0, QPointF(0, 0)
+		self.update()
+
+	def show_target(self, target):
+		if target != self.target:
+			self.variant = None
+			self.reset()
+		self.target = target
+		self.redraw()
+
+	reload = Canvas.redraw
+
+	def option(self, key, value):
+		setattr(self, key, value)
+		self.redraw()
+
+	def variants(self):
+		if self.target is None or not self.session.store.exists(self.target):
+			return []
+		return [v["name"] for v in self.target.format.fill(self.session.store.load(self.target))["variants"]]
+
+	def render(self, index, store, size):
+		if self.target is None:
+			raise ToolError("empty", "左の一覧からテクスチャを選んでください")
+		self.size_text = self.target.format.fill(store.load(self.target))
+		count = 2 if self.tile else 1
+		return images.view(store, self.target, self.layer, self.variant, (count, count), max(self.size_text["pixels"]) * count)
+
+	def describe(self):
+		value = getattr(self, "size_text", None)
+		if value is None or self.target is None:
+			return ""
+		return f"{self.target.name}  |  {value['pixels'][0]}×{value['pixels'][1]} 画素  |  {value['size'][0]:g} × {value['size'][1]:g} m  |  {self.zoom * 100:.0f} %"
+
+	def place(self, painter, picture, area):
+		fit = min(area.width() / picture.width(), area.height() / picture.height()) * 0.96 * self.zoom
+		w, h = picture.width() * fit, picture.height() * fit
+		painter.save()
+		painter.setClipRect(area)
+		painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, fit < 1)
+		painter.drawImage(QRectF(area.center().x() - w / 2 + self.shift.x(), area.center().y() - h / 2 + self.shift.y(), w, h), picture)
+		painter.restore()
+
+	def drag(self, button, dx, dy):
+		self.shift += QPointF(dx, dy)
+		self.update()
+
+	def wheelEvent(self, event):
+		new = float(np.clip(self.zoom * 1.0015 ** event.angleDelta().y(), 0.2, 40))
+		self.shift *= new / self.zoom
+		self.zoom = new
+		self.update()
+		self.status.emit(self.describe())
+
+	def mouseDoubleClickEvent(self, event):
+		self.reset()
+
+
+def thumbnail(renderer, store, target, size=72):
+	"""一覧に出す縮小画像。作れない場合は None。"""
+	try:
+		if target.kind == "textures":
+			return to_qimage(images.view(store, target, "color", limit=size))
+		if target.kind == "animations":
+			target = Target(target.set, "parts", store.load(target)["target"])
+		renderer.resize((size, size))
+		if target.kind == "particles":
+			return to_qimage(Effect(renderer, store, target).draw(30, 10, time=1.0, background=BACKGROUNDS["dark"]))
+		model = Model.from_store(renderer, store, target)
+		return to_qimage(model.draw(30, model.pitch))
+	except (ToolError, OSError, ValueError, KeyError):
+		return None

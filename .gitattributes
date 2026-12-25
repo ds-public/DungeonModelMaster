@@ -1,0 +1,11 @@
+# 改行は常に LF とする
+* text=auto eol=lf
+
+# Windows のバッチファイルだけは CRLF が必要
+*.bat text eol=crlf
+
+*.png binary
+*.fbx binary
+*.whl binary
+*.jpg binary
+*.webp binary

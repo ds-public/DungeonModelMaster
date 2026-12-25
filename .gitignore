@@ -1,0 +1,16 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# 作業状態、履歴、個人用の表示設定
+.dmm/
+
+# 生成したテクスチャ。レシピから作り直せる
+assets/*/generated/
+output/
+
+# 個人用の Claude Code の設定
+.claude/settings.local.json
