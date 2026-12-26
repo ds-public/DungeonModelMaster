@@ -28,23 +28,24 @@ def record(fields, doc=""):
 	return Record(fields, {}, doc)
 
 
-def asset(type_name, fields, key="name", described=True):
-	"""key は、ファイル名と同じ ID を書く項目。described でなければ、description を持たない。"""
+# すべてのアセットが、id とともに持つ名前と説明。空なら書き出さず、一覧には id を出す
+NAME_LIMIT, MEMO_LIMIT = 64, 1000
+LABELS = {
+	"name": Text("", "表示用の名前。画面の一覧に出す。パーツとパーティクルは、マップエディタの一覧にも出す。空なら ID を出す", NAME_LIMIT, True),
+	"memo": Text("", "説明。一覧で、マウスを重ねたときに出す", MEMO_LIMIT),
+}
+
+
+def asset(type_name, fields, described=True):
+	"""described でなければ、description を持たない。"""
 	return Record({
 		"type": Choice([type_name]),
 		"formatVersion": Choice([VERSION]),
-		key: Name(doc="ファイル名と同じ名前"),
-		**({"description": Text("", "説明。一覧と検索に使う")} if described else {}),
+		"id": Name(doc="ID。ファイル名と同じにする"),
+		**LABELS,
+		**({"description": Text("", "制作用の説明。検索と、AI の作業に使う")} if described else {}),
 		**fields,
 	})
-
-
-# マップエディタの一覧に出す、テクスチャ、パーツ、パーティクルの名前と説明。空なら書き出さず、一覧には id を出す
-NAME_LIMIT, MEMO_LIMIT = 64, 1000
-LABELS = {
-	"name": Text("", "表示用の名前。マップエディタの一覧に出す。空なら ID を出す", NAME_LIMIT, True),
-	"memo": Text("", "説明。マップエディタの一覧で、名前にマウスを重ねたときに出す", MEMO_LIMIT),
-}
 
 
 def part_ref(kind, default=OMIT):
@@ -170,7 +171,7 @@ SET = asset("dungeonSet", {
 	"backdrops": Sequence(Name(ref="textures"), 0, 16, [], "屋外の背景に使う絵。パーツで使っていなくても書き出す"),
 	"overlays": Sequence(Name(ref="textures"), 0, 32, [], "葉や雪など、画面の手前に降らせる絵。パーツで使っていなくても書き出す"),
 	"environments": Sequence(ENVIRONMENT, 1, ENVIRONMENTS, FIRST, "環境。マップエディタで、フロアやマスごとに選んで使う。先頭が、選ばないときに使うもの。dmm environment で変える"),
-}, "id", False)
+}, False)
 
 STYLE = asset("dungeonStyle", {
 	"palette": Sequence(Record({"color": Color(), "weight": number(1, 0.01, 100)}), 1, 16, doc="石や板の色と割合"),
@@ -211,7 +212,6 @@ ALPHA = Choice(["clip", "blend"], "blend", "clip は縁で切り抜き、blend �
 CLIP = Choice(["clip", "blend"], "clip", "clip は縁で切り抜き、blend は半透明で重ねる")
 
 TEXTURE = asset("dungeonTexture", {
-	**LABELS,
 	"style": Name(ref="styles"),
 	"size": vector(2, 0.1, 20, [5.0, 5.0], "絵の幅と高さ（m）"),
 	"pixels": Sequence(integer(low=16, high=4096), 2, 2, [512, 512], "出力する画像の幅と高さ（画素）。変えても絵柄は変わらない"),
@@ -308,7 +308,7 @@ TEXTURE = asset("dungeonTexture", {
 		"colorSeed": integer(OMIT, 0, 2 ** 31 - 1, "石の並びを変えない色違い"),
 		"layoutSeed": integer(OMIT, 0, 2 ** 31 - 1, "石の並びも変える絵柄違い"),
 	}), 0, 8, []),
-}, "id")
+})
 
 LAYER = Choice(["color", "height"])
 EDITS = Record({
@@ -406,7 +406,6 @@ LIGHTS = Sequence(Record({
 }), 0, 8, [], "点光源")
 
 PART = asset("dungeonPart", {
-	**LABELS,
 	"kind": Choice(PART_KINDS),
 	"shape": SHAPE,
 	"materials": Mapping(Name(ref="textures"), {}, "材質の枠からテクスチャへの対応"),
@@ -431,7 +430,7 @@ PART = asset("dungeonPart", {
 		"memo": Text("", "説明。マップエディタで、名前にマウスを重ねたときに出す", MEMO_LIMIT),
 		"position": vector(3, default=[0, 0, 0]),
 	}), 0, 16, [], "ほかの置物を取り付ける位置。例: 松明の火の付け根"),
-}, "id")
+})
 
 EASE = Choice(EASES, "Linear", "直前のキーからの補間")
 
@@ -444,7 +443,7 @@ def track(value, ease=True, **more):
 
 ANIMATION = asset("dungeonAnimation", {
 	"target": Name(ref="parts"),
-	"action": Name(OMIT, doc="利用先で再生するときの短い名前。例: open、close。省略時は name と同じ"),
+	"action": Name(OMIT, doc="利用先で再生するときの短い名前。例: open、close。省略時は id と同じ"),
 	"duration": number(low=0.01, high=600, doc="長さ（秒）"),
 	"loop": Flag(False),
 	"stagger": Flag(False, "場所ごとに開始をずらす。loop のときだけ指定できる"),
@@ -503,14 +502,13 @@ EMITTER = Record({
 	"glow": number(0, 0, 20, "光る明るさ。0 なら、環境光と点光源を受ける"),
 })
 PARTICLE = asset("dungeonParticle", {
-	**LABELS,
 	"behaviors": Sequence(Record({
 		"name": Name(doc="利用先で選ぶときの名前。例: burn"),
 		"seed": integer(1, 0, 2 ** 31 - 1, "乱数の種"),
 		"emitters": Sequence(EMITTER, 0, 16, []),
 		"lights": LIGHTS,
 	}), 1, 16, doc="挙動。先頭のものを、選ばないときに使う"),
-}, "id")
+})
 
 # 種類 → (形式, フォルダ, 拡張子)
 KINDS = {

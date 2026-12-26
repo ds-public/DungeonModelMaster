@@ -26,11 +26,6 @@ class Target:
 		return self.name or self.set
 
 	@property
-	def key(self):
-		"""ID を書く項目。セット、テクスチャ、パーツ、パーティクルの name は、表示用の名前になる。"""
-		return "id" if self.kind in ("sets", "textures", "parts", "particles") else "name"
-
-	@property
 	def format(self):
 		return formats.SET if self.kind == "sets" else formats.KINDS[self.kind][0]
 
@@ -56,8 +51,8 @@ def parse_target(text):
 
 
 def upgrade(target, value):
-	"""以前の項目名を、今の項目名に直す。セットの説明は、description に書いていた。"""
-	if target.key != "id" or not isinstance(value, dict):
+	"""以前の項目名を、今の項目名に直す。ID は name に、セットの説明は、description に書いていた。"""
+	if not isinstance(value, dict):
 		return value
 	value = catalog.upgrade(value)
 	if target.kind == "sets" and "description" in value and "memo" not in value:
@@ -175,8 +170,8 @@ def check(target, value):
 	target.format.check(value, (), issues)
 	if issues:
 		return issues
-	if value[target.key] != target.label:
-		fields.problem(issues, "name_mismatch", (target.key,), f"ファイルの名前 {target.label} と一致していません")
+	if value["id"] != target.label:
+		fields.problem(issues, "name_mismatch", ("id",), f"ファイルの名前 {target.label} と一致していません")
 	special = {"sets": _check_set, "textures": _check_texture, "parts": _check_part, "animations": _check_animation, "particles": _check_particle}.get(target.kind)
 	if special:
 		special(value, issues)

@@ -21,7 +21,6 @@ from ..system_folder import temporary
 POLL = 400
 SAVE_DELAY = 500
 BACKUPS, BACKUP = (0, 5, 10, 30, 60), 10		# 未保存の変更のバックアップを残す間隔（分）の選択肢と、既定。0 は残さない
-LABELED = ("textures", "parts", "particles")		# 表示用の名前と説明を持つ種類
 
 
 class Comparison:
@@ -563,7 +562,7 @@ class Session(QObject):
 		paths = [self.store.path(target)]
 		pictures = [images.manifest_path(self.store, target)] if target.kind == "textures" else []
 		read = lambda p: p.read_text(encoding="utf-8") if p.is_file() else ""
-		if target.kind in LABELED:
+		if target.kind != "sets":
 			# 名前と説明を変えただけでは、「更新」の印を付けない。ID の項目名が name だったときの記録とも合うようにする
 			try:
 				value = self.store.read(target)

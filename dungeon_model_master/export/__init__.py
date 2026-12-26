@@ -196,7 +196,8 @@ def build(store, set_name, names=None, old=None):
 			target = Target(set_name, "animations", animation)
 			path = f"Models/{FOLDERS[part['kind']]}/Animations/{animation}.anim.json"
 			action = target.format.fill(store.load(target))
-			out[path] = jsonio.dumps(action).encode("utf-8")
+			# 利用先が読む形式は変えない。ID は name に書き、名前と説明は書かない
+			out[path] = jsonio.dumps({"name" if k == "id" else k: v for k, v in action.items() if k not in formats.LABELS}).encode("utf-8")
 			animations.append({"name": action.get("action", animation), "file": path, "loop": action["loop"], **({"stagger": True} if action["stagger"] else {})})
 			if action["loop"]:
 				points += _swept(meshes, part, action)

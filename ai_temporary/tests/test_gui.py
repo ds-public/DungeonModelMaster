@@ -132,8 +132,8 @@ def test_door_swings_away(gui):
 	scene, = canvas.scenes.values()
 	item = next(i for i in scene.doors if i.door == door)
 	assert scene.side(item, (2, 2)) == -1 and scene.side(item, (2, 3)) == 1
-	names = [scene.opening(item.part, back)["name"] for back in (False, True)]
-	assert names == ["door_open", "door_open_back"] and scene.opening("gate", True)["name"] == "gate_open"
+	names = [scene.opening(item.part, back)["id"] for back in (False, True)]
+	assert names == ["door_open", "door_open_back"] and scene.opening("gate", True)["id"] == "gate_open"
 	key(canvas, Qt.Key.Key_W)
 	wait(lambda: not canvas.travel)
 	assert canvas.where()[0] == (2, 3) and s.view["openDoors"] == ["2,2,S"]
@@ -494,7 +494,7 @@ def test_asset_view(gui, ready):
 def test_list(gui):
 	items = gui.assets
 	items.search.setText("pillar")
-	assert [i.text().split()[0] for i in items._each() if not i.isHidden()] == ["pillar", "pillar_stream"]
+	assert [i.toolTip().splitlines()[0] for i in items._each() if not i.isHidden()] == ["pillar", "pillar_stream"]
 	items.search.clear()
 	items.kind.setCurrentIndex(items.kind.findData("animations"))
 	assert len([i for i in items._each() if not i.isHidden()]) == 8
@@ -504,7 +504,7 @@ def test_part_groups(gui):
 	"""「パーツ」のときだけ、種類のタブで絞り込める。どのパーツも、「すべて」のほかの 1 つだけに入る。"""
 	items, tabs = gui.assets, gui.assets.groups
 	def shown():
-		return {i.text().split()[0] for i in items._each() if not i.isHidden()}
+		return {i.toolTip().splitlines()[0] for i in items._each() if not i.isHidden()}
 	assert list(tabs.buttons) == ["すべて", "壁", "床", "天井", "柱", "階段", "置物", "環境"] and not tabs.isVisible()
 	assert sorted(k for text, kinds in panels.GROUPS.items() if text != "すべて" for k in kinds) == sorted(panels.formats.PART_KINDS)
 	items.kind.setCurrentIndex(items.kind.findData("parts"))
@@ -593,7 +593,7 @@ def test_changes_are_noticed(gui, ready):
 	ready("work", "end")
 	wait(lambda: not gui.overlay.isVisible(), 1)
 	assert "pillar" in gui.news.text()
-	row = next(i for i in gui.assets._each() if i.text().startswith("pillar"))
+	row = next(i for i in gui.assets._each() if i.toolTip().splitlines()[0] == "pillar")
 	assert "更新" in row.text()
 	s.select(f"{S}/parts/pillar")
 	assert "更新" not in row.text()

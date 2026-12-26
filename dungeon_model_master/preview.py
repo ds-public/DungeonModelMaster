@@ -409,7 +409,7 @@ class Scene:
 			targets = [Target(self.set_name, "animations", a) for a in self.part(name)["animations"]]
 			found = [t.format.fill(self.store.load(t)) for t in targets]
 			idle = self.part(name).get("idle")
-			self.clips[name, action] = next((a for a in found if a["loop"] and (a["name"] == idle if action is None and idle else action in (None, a.get("action", a["name"])))), None)
+			self.clips[name, action] = next((a for a in found if a["loop"] and (a["id"] == idle if action is None and idle else action in (None, a.get("action", a["id"])))), None)
 		return self.clips[name, action]
 
 	def _fit(self, place, items, use):

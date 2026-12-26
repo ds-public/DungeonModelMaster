@@ -146,7 +146,7 @@ class Plan:
 			for to, path, _ in links.outgoing(target, value):
 				if to in self.renamed:
 					links.put(value, path, self.renamed[to])
-			value[target.key] = new.name
+			value["id"] = new.name
 			path = self.store.path(new)
 			out[path] = jsonio.dumps(value).encode("utf-8")
 			for rest, data in companions.items():

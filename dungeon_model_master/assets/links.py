@@ -89,7 +89,7 @@ def check(store, target, value, loaded=None):
 			fields.problem(issues, "reference_kind", path, f"{to} の種類は {part['kind']} です（{kind} が必要）")
 	twin = stand_in(target)
 	if twin and store.exists(twin):
-		fields.problem(issues, "name_taken", (target.key,), f"{twin} と名前が重なっています。パーツとパーティクルには、別の名前を付けてください")
+		fields.problem(issues, "name_taken", ("id",), f"{twin} と名前が重なっています。パーツとパーティクルには、別の名前を付けてください")
 	if target.kind == "parts":
 		_check_part(value, fetch, issues)
 	elif target.kind == "particles":

@@ -8,7 +8,9 @@
 {
 	"type": "dungeonAnimation",
 	"formatVersion": 1,
-	"name": "door_open",
+	"id": "door_open",
+	"name": "扉を開く",
+	"memo": "両開きの木の扉を、奥へ開く。",
 	"description": "両開きの扉を奥へ開く",
 	"target": "door_double",
 	"action": "open",

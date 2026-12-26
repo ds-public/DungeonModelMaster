@@ -25,7 +25,7 @@ BARREL = f"{S}/parts/barrel"
 @pytest.fixture(autouse=True)
 def bare(root):
 	"""見本に付けてある名前とメモを外し、付ける前の状態から試す。"""
-	for path in (*root.glob("assets/*/textures/*.texture.json"), *root.glob("assets/*/parts/*.json"), *root.glob("assets/*/particles/*.json")):
+	for path in (*root.glob("assets/*/textures/*.texture.json"), *root.glob("assets/*/parts/*.json"), *root.glob("assets/*/particles/*.json"), *root.glob("assets/*/animations/*.json")):
 		value = {k: v for k, v in jsonio.load(path).items() if k not in formats.LABELS}
 		for mount in value.get("mounts", ()):
 			mount.pop("name", None)
@@ -42,7 +42,7 @@ def labels(item):
 	return {k: item[k] for k in formats.LABELS if k in item}
 
 
-def test_commands(dmm):
+def test_commands(dmm, root):
 	assert dmm("set", BARREL, "name=大きな樽", "memo=1 行目\n2 行目")[0] == 0
 	entry = next(a for a in dmm("list", S)[1]["data"]["sets"][0]["assets"] if a["target"] == BARREL)
 	assert labels(entry) == {"name": "大きな樽", "memo": "1 行目\n2 行目"} and entry["id"] == "barrel"
@@ -50,7 +50,13 @@ def test_commands(dmm):
 	for text in ("name=" + "あ" * 65, "name=a\nb", "memo=" + "あ" * 1001, "name=1"):
 		assert dmm("set", BARREL, text)[0] != 0
 	assert dmm("set", f"{S}/textures/wall_brick", "name=レンガ")[0] == 0
-	assert dmm("set", f"{S}/animations/door_open", "name=x")[0] != 0
+	assert dmm("set", f"{S}/animations/door_open", "name=x")[0] == 0
+	# 以前の、ID を name に書いた形式も読める
+	path = root / "assets" / S / "animations/door_open.anim.json"
+	path.write_bytes(jsonio.dumps({"name" if k == "id" else k: v for k, v in jsonio.load(path).items() if k != "name"}).encode("utf-8"))
+	assert dmm("set", f"{S}/animations/door_open", "memo=扉")[0] == 0
+	value = jsonio.load(path)
+	assert value["id"] == "door_open" and labels(value) == {"memo": "扉"}
 	assert formats.PART.describe()["fields"]["name"]["maxLength"] == 64
 
 
@@ -130,7 +136,15 @@ def test_edit_on_screen(gui, ready, root, snapshot):  # noqa: F811
 	s, bar, saved = gui.session, gui.properties.labels, snapshot()
 	s.poll()
 	s.select(f"{S}/animations/door_open")
-	assert bar.isHidden()
+	assert not bar.isHidden() and bar.id.text() == "door_open"
+	bar.name.setText("開く")
+	bar._type()
+	bar.commit()
+	door = next(i for i in gui.assets._each() if i.data(Qt.ItemDataRole.UserRole) == f"{S}/animations/door_open")
+	assert door.text().startswith("開く\nアニメーション  ") and door.toolTip() == "door_open"
+	bar.name.setText("")
+	bar._type()
+	bar.commit()
 	s.select(f"{S}/textures/wall_brick")
 	assert not bar.isHidden() and bar.name.placeholderText() == bar.id.text() == "wall_brick"
 	bar.name.setText("レンガ")
@@ -147,12 +161,13 @@ def test_edit_on_screen(gui, ready, root, snapshot):  # noqa: F811
 	QTest.keyClicks(bar.name, "Taru")
 	QTest.keyClick(bar.name, Qt.Key.Key_Return)
 	# 一覧は並べ直さず、その項目だけを直す。「更新」の印は付けない
-	assert s.dirty and item.text().startswith("barrel　Taru\n") and "更新" not in item.text() and snapshot() == saved
+	assert s.dirty and item.text().startswith("Taru\nパーツ  ") and "更新" not in item.text() and snapshot() == saved
 	bar.memo.setPlainText("a\nb")
 	# 打っている途中でも、保存に含める
 	assert gui.save() and not s.dirty
 	assert labels(s.store.load(s.target())) == {"name": "Taru", "memo": "a\nb"} == labels(listed(root, "barrel"))
 	assert history.load(s.store, history.numbers(s.store)[-1])["work"]["text"] == "GUI で名前と説明を変更"
+	assert [i.toolTip() for i in gui.assets._each() if i.data(Qt.ItemDataRole.UserRole) == BARREL] == ["barrel\na\nb"]
 	assert bar.name.text() == "Taru" and bar.memo.toPlainText() == "a\nb"
 	gui.assets.search.setText("taru")
 	assert [i.data(Qt.ItemDataRole.UserRole) for i in gui.assets._each() if not i.isHidden()] == [BARREL]

@@ -18,7 +18,6 @@ from . import theme, tips
 from .canvas import thumbnail
 from .fields import Choice, Decimal, Whole
 from .qt_dialogs import ColorDialog
-from .session import LABELED
 from .stage import Flow
 
 KIND_NAMES = {"parts": "パーツ", "textures": "テクスチャ", "animations": "アニメーション", "particles": "パーティクル"}
@@ -34,9 +33,9 @@ UNSEEN = Qt.ItemDataRole.UserRole + 5		# 一覧の項目に「更新」の印が
 SLOT_OF = {"wall": "walls", "doorWall": "doorWall", "door": "door", "pillar": "pillar", "openingArch": "openingArch", "floor": "floor", "ceiling": "ceiling", "object": "objects", "stairsUp": "stairsUp", "stairsDown": "stairsDown", "decal": "decal"}
 
 
-def _labels(target, value):
-	"""[表示用の名前, 説明]。名前と説明を持たない種類なら、どちらも空。"""
-	return [value.get(k, "") if target.kind in LABELED else "" for k in formats.LABELS]
+def _labels(value):
+	"""[表示用の名前, 説明]。"""
+	return [value.get(k, "") for k in formats.LABELS]
 
 
 class GroupTabs(QWidget):
@@ -133,14 +132,13 @@ class AssetList(QWidget):
 			try:
 				value, when = store.load(target), store.path(target).stat().st_mtime
 			except (ToolError, OSError):
-				value, when = {"description": "読み込めません"}, 0
+				value, when = {"memo": "読み込めません"}, 0
 			item = QListWidgetItem()
 			item.setData(Qt.ItemDataRole.UserRole, str(target))
 			item.setData(Qt.ItemDataRole.UserRole + 1, value.get("description", ""))
-			item.setData(LABELS, _labels(target, value))
+			item.setData(LABELS, _labels(value))
 			item.setData(Qt.ItemDataRole.UserRole + 2, datetime.datetime.fromtimestamp(when).strftime("%m/%d %H:%M"))
 			item.setData(Qt.ItemDataRole.UserRole + 3, value.get("kind", ""))
-			item.setToolTip(value.get("description", ""))
 			item.setSizeHint(QSize(0, 64))
 			self.items.addItem(item)
 			self._label(item)
@@ -183,11 +181,13 @@ class AssetList(QWidget):
 		menu.popup(self.more.mapToGlobal(self.more.rect().bottomLeft()))
 
 	def _label(self, item):
+		"""名前で示し、名前がなければ ID で示す。ID と説明は、マウスを止めたときに出す。"""
 		target = parse_target(item.data(Qt.ItemDataRole.UserRole))
 		new = self.session.unseen(target)
 		item.setData(UNSEEN, new)
-		title = item.data(LABELS)[0]
-		item.setText(f"{target.name}{f'　{title}' if title else ''}{'   ● 更新' if new else ''}\n{KIND_NAMES[target.kind]}  {item.data(Qt.ItemDataRole.UserRole + 2)}")
+		title, memo = item.data(LABELS)
+		item.setToolTip(target.name + (f"\n{memo}" if memo else ""))
+		item.setText(f"{title or target.name}{'   ● 更新' if new else ''}\n{KIND_NAMES[target.kind]}  {item.data(Qt.ItemDataRole.UserRole + 2)}")
 		# 印のないものは、配色の文字の色のままとする
 		item.setData(Qt.ItemDataRole.ForegroundRole, QColor(theme.color("notice")) if new else None)
 
@@ -210,9 +210,8 @@ class AssetList(QWidget):
 		value = self.session.store.load(target)
 		for item in self._each():
 			if item.data(Qt.ItemDataRole.UserRole) == name:
-				item.setData(LABELS, _labels(target, value))
+				item.setData(LABELS, _labels(value))
 				item.setData(Qt.ItemDataRole.UserRole + 1, value.get("description", ""))
-				item.setToolTip(value.get("description", ""))
 				self._label(item)
 		self.filter()
 
@@ -271,13 +270,13 @@ class AssetList(QWidget):
 
 
 class LabelBar(QWidget):
-	"""選んでいるパーツかパーティクルの、表示用の名前と説明。打つのを少し止めるか、ほかを操作すると、未保存の変更になる。"""
+	"""選んでいるアセットの ID と、表示用の名前と説明。打つのを少し止めるか、ほかを操作すると、未保存の変更になる。"""
 
 	def __init__(self, session):
 		super().__init__()
 		self.session, self.target, self.typed = session, None, False
 		self.name = QLineEdit(maxLength=formats.NAME_LIMIT)
-		self.memo = QPlainTextEdit(tabChangesFocus=True, placeholderText="マップエディタの一覧で、名前にマウスを重ねたときに出る文")
+		self.memo = QPlainTextEdit(tabChangesFocus=True, placeholderText="一覧で、マウスを止めたときに出る文")
 		self.memo.setFixedHeight(self.memo.fontMetrics().lineSpacing() * 3 + 14)
 		self.timer = QTimer(self, singleShot=True, interval=500, timeout=self.commit)
 		self.name.textEdited.connect(self._type)
@@ -320,7 +319,7 @@ class LabelBar(QWidget):
 
 	def load(self, target):
 		self.commit()
-		shown = target is not None and target.kind in LABELED and self.session.store.exists(target)
+		shown = target is not None and self.session.store.exists(target)
 		self.setVisible(shown)
 		same, self.target = target == self.target, target if shown else None
 		if not shown:
@@ -557,7 +556,7 @@ class MapPanel(Form):
 	def _note(self, target):
 		"""名前と説明の文を控え、内容を返す。"""
 		value = self.session.store.load(target)
-		title, memo = _labels(target, value)
+		title, memo = _labels(value)
 		self.titles[target.kind, target.name] = title or target.name
 		self.notes[target.kind, target.name] = f"ID: {target.name}" + (f"\n{memo}" if memo else "")
 		return value

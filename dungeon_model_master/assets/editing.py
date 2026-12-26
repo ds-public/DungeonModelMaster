@@ -13,7 +13,7 @@ from .store import Target
 
 def fixed(target):
 	"""変更コマンドで触れない項目。ID は rename で変える。"""
-	return "type", "formatVersion", target.key
+	return "type", "formatVersion", "id"
 
 
 TEMPLATES = {
@@ -109,7 +109,7 @@ class Editor:
 		if target.kind != "sets" and not self.store.exists(Target(target.set)):
 			raise ToolError("set_missing", f"セット {target.set} がありません。先に dmm new {target.set} で作ってください", str(target))
 		self._require_free(target)
-		head = {"type": target.format.fields["type"].options[0], "formatVersion": formats.VERSION, target.key: target.label}
+		head = {"type": target.format.fields["type"].options[0], "formatVersion": formats.VERSION, "id": target.label}
 		if source is not None:
 			if source.kind != target.kind or target.kind == "sets":
 				raise ToolError("source_invalid", "複製は、同じ種類の間で行ってください", str(source))
@@ -213,9 +213,9 @@ class Editor:
 		stores.check_name(name, str(target))
 		new = Target(target.set, target.kind, name)
 		self._require_free(new)
-		value = {**self.store.load(target), target.key: name}
+		value = {**self.store.load(target), "id": name}
 		changes = {self.store.path(new): jsonio.dumps(value).encode("utf-8"), self.store.path(target): None}
-		report = [{"path": target.key, "before": target.name, "after": name}]
+		report = [{"path": "id", "before": target.name, "after": name}]
 		for other, content, paths in self._users(target, True):
 			for path in paths:
 				links.put(content, path, name)

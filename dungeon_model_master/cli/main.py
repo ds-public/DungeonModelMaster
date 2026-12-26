@@ -312,11 +312,11 @@ def run_list(args, store):
 				entry.update({k: value.get(k, "") for k in formats.LABELS})
 				lines.append(f"{name}  {entry['memo']}" + (f"  [{value['name']}]" if value.get("name") else ""))
 				continue
-			item = {"target": str(target), "kind": target.kind, target.key: target.name, "description": text, **({k: value[k] for k in formats.LABELS if value.get(k)} if target.key == "id" else {})}
+			item = {"target": str(target), "kind": target.kind, "id": target.name, "description": text, **{k: value[k] for k in formats.LABELS if value.get(k)}}
 			if target.kind == "parts" and value:
 				item["partKind"] = value["kind"]
 			entry["assets"].append(item)
-			lines.append(f"  {target.kind}/{target.name}  {text}" + (f"  [{value['name']}]" if target.key == "id" and value.get("name") else ""))
+			lines.append(f"  {target.kind}/{target.name}  {text}" + (f"  [{value['name']}]" if value.get("name") else ""))
 		lines += [f"  {t.kind}/{t.name}  （除外中。ファイルだけがある）" for t in store.unlisted(name)]
 		sets.append(entry)
 	return 0, {"sets": sets}, lines or ["セットはありません"], warnings
@@ -668,7 +668,7 @@ def run_render_part(args, store):
 	change = motion.pose(idle, args.time) if idle else None
 	if args.animation:
 		found = [t.format.fill(store.load(t)) for t in (parse_target(f"{target.set}/animations/{a}") for a in store.load(target).get("animations", []))]
-		action = next((a for a in found if args.animation in (a.get("action"), a["name"])), None)
+		action = next((a for a in found if args.animation in (a.get("action"), a["id"])), None)
 		if action is None:
 			raise ToolError("not_found", f"アニメーション {args.animation} はありません", str(target))
 		change = motion.pose(action, args.time)

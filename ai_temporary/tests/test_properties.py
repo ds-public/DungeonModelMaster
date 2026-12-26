@@ -62,7 +62,7 @@ def test_every_asset(gui, panel):  # noqa: F811
 			continue
 		s.select(str(target))
 		assert "表示できない項目" not in titles(panel), target
-		name = field(panel, "基本", "ID") if target.kind == "animations" else panel.labels.id
+		name = panel.labels.id
 		assert name.text() == target.name and isinstance(name, QLabel) and not tips.missing(panel)
 	assert not wrong and not s.dirty
 

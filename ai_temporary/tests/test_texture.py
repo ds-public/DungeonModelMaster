@@ -28,7 +28,7 @@ MOSS = {"amount": 0.3, "bottomBias": 1.5}
 
 
 def recipe(pattern="courses", moss=None, crack=0.3, **more):
-	style = {"type": "dungeonStyle", "formatVersion": 1, "name": "s", "palette": [{"color": "#906030"}, {"color": "#306090"}, {"color": "#609030"}], "wear": {"crackChance": crack}}
+	style = {"type": "dungeonStyle", "formatVersion": 1, "id": "s", "palette": [{"color": "#906030"}, {"color": "#306090"}, {"color": "#609030"}], "wear": {"crackChance": crack}}
 	if moss:
 		style["moss"] = moss
 	texture = {"type": "dungeonTexture", "formatVersion": 1, "id": "t", "style": "s", "pixels": [256, 256], "paintPixels": [256, 256], "pattern": PATTERNS[pattern], **more}

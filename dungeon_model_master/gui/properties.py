@@ -18,7 +18,6 @@ from ..errors import ToolError
 from ..shape import effects, parts
 from . import tips
 from .panels import KIND_NAMES, ColorButton, LabelBar
-from .session import LABELED
 
 PART_NAMES = {
 	"wall": "壁", "doorWall": "扉付きの壁", "door": "扉", "pillar": "柱", "openingArch": "開口部の枠", "floor": "床", "ceiling": "天井", "object": "置物", "floorSide": "床の側面",
@@ -268,9 +267,6 @@ class PropertyPanel(QScrollArea):
 	def _common(self, value):
 		self._section("基本")
 		path = self.session.store.path(self.target)
-		if self.target.kind not in LABELED:
-			# 名前と説明を持つものは、先頭の欄に、合わせて出す
-			self._fact("ID", self.target.name)
 		self._fact("種類", KIND_NAMES[self.target.kind] + (f"（{PART_NAMES[value['kind']]}）" if self.target.kind == "parts" else ""))
 		self._fact("ファイル", path.name)
 		self._fact("更新日時", datetime.datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y/%m/%d %H:%M"))

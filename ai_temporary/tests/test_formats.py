@@ -61,7 +61,7 @@ def test_optional_parts_stay_absent(store):
 	(STYLE, ("formatVersion",), 2, "choice", "formatVersion"),
 	(STYLE, ("formatVersion",), True, "choice", "formatVersion"),
 	(STYLE, ("type",), ["dungeonStyle"], "choice", "type"),
-	(STYLE, ("name",), "other", "name_mismatch", "name"),
+	(STYLE, ("id",), "other", "name_mismatch", "id"),
 	(TEXTURE, ("pattern", "kind"), "bricks", "choice", "pattern.kind"),
 	(TEXTURE, ("pattern", "kind"), ["courses"], "choice", "pattern.kind"),
 	(TEXTURE, ("pattern",), {}, "required", "pattern.kind"),

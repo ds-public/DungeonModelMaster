@@ -126,7 +126,7 @@ def test_append_to_array(dmm, store):
 
 
 @pytest.mark.parametrize("args, code", [
-	(("set", "mortar=red"), "format_invalid"), (("set", "name=other"), "fixed_item"), (("set", "palette.x=1"), "path_invalid"), (("set", "palette.9=1"), "path_invalid"),
+	(("set", "mortar=red"), "format_invalid"), (("set", "id=other"), "fixed_item"), (("set", "palette.x=1"), "path_invalid"), (("set", "palette.9=1"), "path_invalid"),
 	(("set", "palette.6.color=#000000"), "path_invalid"), (("set", "mortar.x=1"), "path_invalid"), (("set", "a..b=1"), "path_invalid"), (("set", "=1"), "path_invalid"),
 	(("set", "paint={"), "json_invalid"), (("set", "--unset", "moss"), "path_missing"), (("set", "--unset", "palette.6"), "path_missing"), (("set", "--unset", "palette"), "format_invalid"),
 ])
