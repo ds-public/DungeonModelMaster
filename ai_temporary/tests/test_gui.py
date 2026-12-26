@@ -725,7 +725,7 @@ def test_changed_outside(staged, snapshot, monkeypatch):
 
 def test_backup(staged, snapshot, monkeypatch, store):
 	(gui, saved), s, asked = staged, staged[0].session, []
-	path = s.disk.root / ".dmm" / "backup.json"
+	path = s.disk.root / ".DungeonModelMaster" / "backup.json"
 	s.backup()
 	assert path.is_file() and s.guarder.interval() == 600000
 	raw, pending = path.read_bytes(), dict(s.pending)

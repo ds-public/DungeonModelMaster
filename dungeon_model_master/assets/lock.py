@@ -4,6 +4,7 @@ import contextlib
 import time
 
 from ..errors import ToolError
+from .places import STATE
 
 try:
 	import msvcrt
@@ -34,7 +35,7 @@ class Presence:
 	"""画面を開いている間だけ持つ印。異常終了しても、OS が印を外す。"""
 
 	def __init__(self, root):
-		folder = root / ".dmm"
+		folder = root / STATE
 		folder.mkdir(parents=True, exist_ok=True)
 		self.handle = open(folder / SCREEN, "a+b")
 		for i in range(10):
@@ -54,7 +55,7 @@ class Presence:
 
 def screen(root):
 	"""このプロジェクトを、画面で開いているか。"""
-	path = root / ".dmm" / SCREEN
+	path = root / STATE / SCREEN
 	if not path.is_file():
 		return False
 	with open(path, "a+b") as handle:
@@ -72,7 +73,7 @@ def screen(root):
 @contextlib.contextmanager
 def exclusive(root, timeout=10.0):
 	"""プロセスが異常終了しても、OS がロックを解放する。"""
-	folder = root / ".dmm"
+	folder = root / STATE
 	folder.mkdir(exist_ok=True)
 	with open(folder / "write.lock", "a+b") as handle:
 		limit = time.monotonic() + timeout

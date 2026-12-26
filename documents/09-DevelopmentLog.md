@@ -155,3 +155,8 @@
 - 2026-12-26: プレビューの上に、DungeonFloorMaster と同じ「全体表示」「設定…」、時間帯、「表示距離をフォグに合わせる」と距離のつまみを加えた（利用者の指定）。
 	- 表示設定に `screen`（全体表示、想定する画面の大きさ）と `distance`（表示距離）を加えた。以前の `view.json` もそのまま読める。
 	- 試験 516 件に合格。
+- 2026-12-26: 見本を、制作プロジェクトの形で `Samples/DungeonModel` にまとめた（利用者の指定）。
+	- ツールのフォルダ直下の `assets/` と `output/` を移し、管理ファイル `DungeonModel.dmm.json` を加えた。`dmm.bat` の対象と、選ぶ画面に始めに並べるものも、この見本にした。
+	- 作業状態のフォルダを、DungeonFloorMaster に揃えて `.dmm` から `.DungeonModelMaster` に改めた。以前のプロジェクトは、開いたときに名前を変え、履歴と設定を引き継ぐ。
+	- DungeonFloorMaster の見本も、`Samples/DungeonFloor` と `Samples/DungeonModel` に改めた。
+	- 試験 518 件に合格。

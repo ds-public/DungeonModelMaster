@@ -15,6 +15,7 @@ from PIL import Image
 from .assets import formats, jsonio
 from .assets.fields import Choice, Color, Flag, Name, Record, Sequence, Text
 from .assets.formats import integer, number, part_ref, record, vector
+from .assets.places import STATE
 from .assets.store import Target
 from .errors import ToolError
 from .shape import effects, parts
@@ -180,7 +181,7 @@ def check_view(value, label):
 
 
 def view_path(store):
-	return store.root / ".dmm" / "view.json"
+	return store.root / STATE / "view.json"
 
 
 def current_view(store):

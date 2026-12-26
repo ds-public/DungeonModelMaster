@@ -1,9 +1,10 @@
-"""確認用の画像の置き場所。.dmm/renders には新しい 100 枚だけを残す。"""
+"""確認用の画像の置き場所。.DungeonModelMaster/renders には新しい 100 枚だけを残す。"""
 
 import contextlib
 import time
 from pathlib import Path
 
+from .assets.places import STATE
 from .errors import ToolError
 
 KEEP = 100
@@ -20,7 +21,7 @@ def save(store, image, name, out=None):
 			raise ToolError("out_invalid", "出力先のフォルダがありません", str(out))
 		image.save(path)
 		return path
-	folder = store.root / ".dmm" / "renders"
+	folder = store.root / STATE / "renders"
 	folder.mkdir(parents=True, exist_ok=True)
 	path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10 ** 9:09d}-{name}.png"
 	image.save(path)

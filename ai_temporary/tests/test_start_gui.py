@@ -4,6 +4,7 @@ import datetime
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,8 @@ from test_gui import app  # noqa: E402, F401
 from test_shape import gpu  # noqa: E402
 
 from dungeon_model_master import work  # noqa: E402
-from dungeon_model_master.assets import about, lock  # noqa: E402
+from dungeon_model_master.assets import about, lock, places  # noqa: E402
+from dungeon_model_master.assets.places import FORMER, STATE  # noqa: E402
 from dungeon_model_master.assets.store import Store  # noqa: E402
 from dungeon_model_master.cli.main import main  # noqa: E402
 from dungeon_model_master.errors import ToolError  # noqa: E402
@@ -134,8 +136,10 @@ def test_list_keeps_only_usable_projects(make, monkeypatch):
 	assert start.existing() == start.recent() == [away, str(good)]
 	preferences().setValue(start.RECENT, "{")
 	assert start.recent() == []
-	# 以前の版は、常にツールのフォルダを開いていた
+	# 始めは、見本を並べる。見本を消していれば、何も並べない
 	preferences().remove(start.RECENT)
+	monkeypatch.setattr(start, "HOME", good / "none")
+	assert start.recent() == []
 	monkeypatch.setattr(start, "HOME", good)
 	assert start.recent() == []
 	(good / "assets" / "a").mkdir()
@@ -236,6 +240,35 @@ def test_begin(app, make, monkeypatch):  # noqa: F811
 
 
 @screen
+def test_state_folder(app, make, raw):  # noqa: F811
+	"""作業用のフォルダは、新しいプロジェクトでも、以前の版のものを開いても、今の名前になる。"""
+	new, old, both = make("new"), make("old"), make("both")
+	(old / FORMER / "history").mkdir(parents=True)
+	(old / FORMER / "history/x.json").write_text("{}", encoding="utf-8")
+	(both / FORMER).mkdir()
+	(both / STATE).mkdir()
+	entry.begin(str(new), 0).close()
+	assert (new / STATE).is_dir() and not (new / FORMER).exists()
+	# 一覧に並べるだけなら変えず、開いたときに、中身ごと引き継ぐ
+	start.examine(old)
+	assert (old / FORMER).is_dir()
+	assert raw(old, "list")[0] == 0
+	assert (old / STATE / "history/x.json").is_file() and not (old / FORMER).exists()
+	# すでに今のフォルダがあれば、どちらも変えない
+	places.adopt(both)
+	assert (both / FORMER).is_dir() and (both / STATE).is_dir()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="開いているファイルがあっても、名前を変えられる")
+def test_former_state_in_use(make, raw):
+	"""以前の版の画面で開いている間は、変えずに止める。"""
+	old = make("old")
+	(old / FORMER).mkdir()
+	with open(old / FORMER / "gui.lock", "a+b"):
+		code, out = raw(old, "list")
+	assert code != 0 and out["errors"][0]["code"] == "state_busy" and (old / FORMER).is_dir() and not (old / STATE).exists()
+
+
 def test_open_project(app, make, monkeypatch):  # noqa: F811
 	"""起動し、画面から別のプロジェクトに切り替える。パーツセットがまだなくても開ける。"""
 	one, two = make("one", name="一"), make("two", name="二")

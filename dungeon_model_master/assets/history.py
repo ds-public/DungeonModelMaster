@@ -9,13 +9,14 @@ from pathlib import Path
 
 from ..errors import ToolError
 from . import jsonio
+from .places import STATE
 from .store import Store
 
 SOURCES = ("set.json", "styles/*.style.json", "textures/*.texture.json", "textures/*.edits.json", "textures/*.source.*", "parts/*.part.json", "animations/*.anim.json", "particles/*.particle.json")
 
 
 def folder(store):
-	return store.root / ".dmm" / "history"
+	return store.root / STATE / "history"
 
 
 def _object(store, digest):

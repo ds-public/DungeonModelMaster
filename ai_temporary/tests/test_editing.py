@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import SAMPLE
 from dungeon_model_master.assets import editing, jsonio, lock
 from dungeon_model_master.assets.store import Target, parse_target
 from dungeon_model_master.errors import ToolError
@@ -28,7 +29,7 @@ def leftovers(root):
 
 def test_project_sample_is_valid():
 	from dungeon_model_master.assets.store import Store
-	results = editing.validate(Store(PROJECT))
+	results = editing.validate(Store(SAMPLE))
 	assert sum(r["target"].partition("/")[0] == S for r in results) == 93 and not [r for r in results if r["issues"]]
 
 

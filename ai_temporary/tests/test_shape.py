@@ -13,6 +13,7 @@ from dungeon_kit import catalog, fbx, model
 from dungeon_kit.mesh import Mesh, placement, problems, rotation
 from PIL import Image
 
+from conftest import SAMPLE
 from dungeon_model_master import export
 from dungeon_model_master.assets import formats
 from dungeon_model_master.assets.store import Store, Target
@@ -255,7 +256,7 @@ def test_model_round_trip(name):
 
 def test_every_sample_model_matches_fbx():
 	"""見本の全パーツで、JSON と FBX の頂点と面が一致する。"""
-	store = Store(Path(__file__).resolve().parents[2])
+	store = Store(SAMPLE)
 	count = 0
 	for name in store.names(S, "parts"):
 		target = Target(S, "parts", name)
@@ -472,7 +473,7 @@ def test_validate_reports_shape(dmm):
 
 
 def test_project_sample_shapes():
-	store = Store(Path(__file__).resolve().parents[2])
+	store = Store(SAMPLE)
 	for name in store.names(S, "parts"):
 		assert parts.check(store, Target(S, "parts", name)) == [], name
 

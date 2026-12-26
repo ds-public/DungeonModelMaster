@@ -4,6 +4,7 @@ from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QApplication
 
 from ..assets import jsonio
+from ..assets.places import STATE
 from ..errors import ToolError
 
 # 既定の大きさ（枠を含む実際の画素数）
@@ -11,7 +12,7 @@ DEFAULT = (1600, 900)
 
 
 def path(store):
-	return store.root / ".dmm" / "window.json"
+	return store.root / STATE / "window.json"
 
 
 def fit(rect, area):

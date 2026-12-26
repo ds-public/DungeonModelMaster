@@ -16,8 +16,7 @@ DungeonModelMaster/
 		cli/					コマンド
 		gui/					画面
 	unity/						Unity 用のエディタ拡張とシェーダーの原本
-	assets/						作成したセット
-	output/						書き出し先
+	Samples/DungeonModel/		見本のプロジェクト。作成したセット（assets/）と書き出し先（output/）
 	ai_temporary/				開発用のもの。自動試験（tests/）と、その準備の一覧
 	documents/
 	setup.bat、dmm.bat、dmm-gui.bat

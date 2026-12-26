@@ -12,6 +12,7 @@ from dungeon_kit.render import Renderer
 
 from .. import __version__, changes, compare, export, preview, renders, work
 from ..assets import about, editing, formats, history, jsonio, links, lock
+from ..assets.places import adopt
 from ..assets.store import Store, parse_target, slots
 from ..errors import ToolError
 from ..export import unity
@@ -87,7 +88,7 @@ def build_parser():
 	p.add_argument("--rect", type=integers(4), required=True, metavar="x,y,幅,高さ")
 	p.add_argument("--layer", choices=["color", "height"], default="color")
 	p.add_argument("--zoom", type=number(1, 64), default=8)
-	p.add_argument("--out", help="出力先の .png。省略時は .dmm/renders")
+	p.add_argument("--out", help="出力先の .png。省略時は .DungeonModelMaster/renders")
 	p = add_texture("set-pixels", run_texture_set, "画素を書き換える")
 	p.add_argument("--file", required=True, help="{layer, x, y, rows} か、その配列を書いた JSON。- で標準入力")
 	p = add_texture("copy-rect", run_texture_copy, "範囲を別の場所へ複製する")
@@ -118,7 +119,7 @@ def build_parser():
 	p.add_argument("--variant", metavar="名前", help="テクスチャの絵柄違い")
 	p.add_argument("--layer", choices=["color", "normal", "height", "lit"], default="color")
 	p.add_argument("--size", type=number(128, 2048), default=768, metavar="画素")
-	p.add_argument("--out", help="出力先の .png。省略時は .dmm/renders")
+	p.add_argument("--out", help="出力先の .png。省略時は .DungeonModelMaster/renders")
 	p = add("restore", run_restore, "履歴の変更を行う前の状態に戻す。戻す操作も履歴に残る", True)
 	p.add_argument("number", type=number(1, 999999))
 	p.add_argument("target", nargs="?", help="1 つのアセットだけを戻す。省略時は、その変更が触れたセットの全体")
@@ -144,7 +145,7 @@ def build_parser():
 		p.set_defaults(run=run)
 		p.add_argument("target")
 		p.add_argument("--size", type=number(16, 4096), default=1024, metavar="画素", help="1 枚の長い辺の画素数")
-		p.add_argument("--out", help="出力先の .png。省略時は .dmm/renders")
+		p.add_argument("--out", help="出力先の .png。省略時は .DungeonModelMaster/renders")
 		return p
 
 	p = add_render("texture", run_render_texture, "テクスチャの画像")
@@ -179,7 +180,7 @@ def build_parser():
 	p.add_argument("--pitch", type=float, help="上向きが正（度）")
 	p.add_argument("--set-view", action="append", default=[], metavar="項目=値", help="表示設定の項目。例: fog.end=20")
 	p.add_argument("--size", type=screen, default=(1280, 720), metavar="横x縦")
-	p.add_argument("--out", help="出力先の .png。省略時は .dmm/renders")
+	p.add_argument("--out", help="出力先の .png。省略時は .DungeonModelMaster/renders")
 	p = add("view", run_view, "人間が今見ているパーツ、視点、表示設定")
 	return parser, commands
 
@@ -684,6 +685,7 @@ def execute(argv):
 		args = build_parser()[0].parse_args(argv)
 		command = args.command
 		store = Store(Path(args.root or os.environ.get("DMM_ROOT") or "."))
+		adopt(store.root)
 		if args.run is run_work_begin:
 			# 画面の答えを待つ間、画面の保存を止めないよう、排他は中で取る
 			code, data, lines, warnings = args.run(args, store)

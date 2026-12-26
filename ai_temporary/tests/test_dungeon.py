@@ -194,7 +194,7 @@ def test_render_dungeon_errors(ready, root):
 @needs_gpu
 def test_view_command(ready, root):
 	assert ready("view")[1]["errors"][0]["code"] == "no_view"
-	path = root / ".dmm" / "view.json"
+	path = root / ".DungeonModelMaster" / "view.json"
 	path.parent.mkdir(exist_ok=True)
 	path.write_text(json.dumps({"type": "dungeonView", "set": S, "map": "doors", "camera": {"cell": [2, 2], "yaw": 180}}), encoding="utf-8")
 	assert ready("view")[1]["data"]["view"]["map"] == "doors"

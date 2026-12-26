@@ -9,13 +9,14 @@ import time
 from pathlib import PurePosixPath
 
 from .assets import history, jsonio
+from .assets.places import STATE
 from .errors import ToolError
 
 KIND = {"type": "dungeonBackup", "formatVersion": 1}
 
 
 def path(store):
-	return store.root / ".dmm" / "backup.json"
+	return store.root / STATE / "backup.json"
 
 
 def write(store, pending, text):

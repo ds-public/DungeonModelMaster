@@ -9,6 +9,7 @@ from dungeon_kit import catalog, particle
 
 from ..errors import ToolError
 from . import fields, formats, jsonio
+from .places import STATE
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,7 @@ class Store:
 			raise ToolError("root_missing", "プロジェクトのフォルダがありません", str(root))
 		self.assets = self.root / "assets"
 		# 一度作った画像の置き場所。過去の状態を再現するときは、元のプロジェクトのものを使う
-		self.cache = self.root / ".dmm" / "cache"
+		self.cache = self.root / STATE / "cache"
 
 	def path(self, target):
 		folder = self.assets / target.set

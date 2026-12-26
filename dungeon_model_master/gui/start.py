@@ -32,7 +32,7 @@ LIMIT, RECENT, AUTO = 10, "recentProjects", "autoOpen"
 PATH, PARTS, FOUND = (Qt.ItemDataRole.UserRole + i for i in range(3))
 MORE, MORE_WIDTH = "⋯", 34
 MEMO_LINES = 15
-HOME = Path(__file__).resolve().parents[2]		# ツールのフォルダ。見本のプロジェクトを兼ねる
+HOME = Path(__file__).resolve().parents[2] / "Samples" / "DungeonModel"		# 見本のプロジェクト
 FILTER = f"DungeonModelMaster のプロジェクト (*{about.SUFFIX} {SET})"
 ERRORS = (ToolError, OSError)
 
@@ -45,7 +45,7 @@ def recent() -> list[str]:
 	"""最近開いたプロジェクト。記録が壊れていても起動を妨げないよう、読めない値は無視する。"""
 	store = preferences()
 	if not store.contains(RECENT):
-		return [str(HOME)] if Store(HOME).sets() else []		# 以前の版は、常にツールのフォルダを開いていた
+		return [str(HOME)] if HOME.is_dir() and Store(HOME).sets() else []		# 始めは、見本を並べる
 	try:
 		names = json.loads(store.value(RECENT, "[]", str))
 	except ValueError:

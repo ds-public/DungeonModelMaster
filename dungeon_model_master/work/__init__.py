@@ -9,6 +9,7 @@ import time
 import uuid
 
 from ..assets import jsonio, lock
+from ..assets.places import STATE
 from ..errors import ToolError
 
 STATES = ("idle", "requested", "active", "refused", "released")
@@ -17,7 +18,7 @@ IDLE = {"type": "dungeonWork", "formatVersion": 1, "state": "idle"}
 
 
 def path(store):
-	return store.root / ".dmm" / "work.json"
+	return store.root / STATE / "work.json"
 
 
 def now():

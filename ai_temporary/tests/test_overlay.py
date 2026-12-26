@@ -10,7 +10,7 @@ from dungeon_kit.render import Camera, Lighting, Renderer, Tone
 from PIL import Image
 
 from test_dungeon import needs_gpu
-from test_forest import PROJECT, S, T, loaded
+from test_forest import SAMPLE, S, T, loaded
 from test_shape import ready  # noqa: F401
 
 
@@ -51,7 +51,7 @@ def test_export(ready, root):  # noqa: F811
 
 def test_forest_set():
 	"""見本の forest に、動かし方ごとの絵がある。"""
-	value = json.loads((PROJECT / "assets/forest/set.json").read_text(encoding="utf-8"))
+	value = json.loads((SAMPLE / "assets/forest/set.json").read_text(encoding="utf-8"))
 	assert {"leaf_green", "petal", "snow", "spore"} <= set(value["overlays"])
 
 

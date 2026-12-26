@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import backup, changes, compare, preview, work
 from ..assets import formats, history, jsonio, lock
+from ..assets.places import STATE
 from ..assets.store import Target, check, parse_target
 from ..errors import ToolError
 from ..texture import images
@@ -399,7 +400,7 @@ class Session(QObject):
 			return ""
 
 	def _seen_path(self):
-		return self.store.root / ".dmm" / "seen.json"
+		return self.store.root / STATE / "seen.json"
 
 	def _load_seen(self):
 		try:

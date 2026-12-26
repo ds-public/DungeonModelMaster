@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from ..assets.store import Store
 from ..errors import ToolError
 from . import placement, start, theme
+from ..assets.places import STATE, adopt
 from .preferences import preferences
 from .session import Session
 from .tips import Tips
@@ -49,7 +50,9 @@ def begin(given, minutes, first=None):
 	指定したものを開けなければ、エラーとする。ほかは、理由を添えて選び直す。
 	"""
 	def enter(folder):
-		session = Session(Store(Path(folder)))
+		store = Store(Path(folder))
+		adopt(store.root)
+		session = Session(store)
 		session.guard(minutes)
 		session.start()
 		return session
@@ -83,7 +86,7 @@ def main(argv=None):
 		"""コンソールのない起動でも、原因を残す。"""
 		text = "".join(traceback.format_exception(kind, value, trace))
 		if "root" in place:
-			log = place["root"] / ".dmm" / "gui.log"
+			log = place["root"] / STATE / "gui.log"
 			log.parent.mkdir(exist_ok=True)
 			with open(log, "a", encoding="utf-8") as f:
 				f.write(text + "\n")
@@ -100,7 +103,7 @@ def main(argv=None):
 			window = MainWindow(session)
 		except Exception as e:
 			report(type(e), e, e.__traceback__)
-			QMessageBox.critical(None, "DungeonModelMaster", f"起動できません。\n{e.message if isinstance(e, ToolError) else e}" + ("\n\n詳細は .dmm/gui.log にあります。" if "root" in place else ""))
+			QMessageBox.critical(None, "DungeonModelMaster", f"起動できません。\n{e.message if isinstance(e, ToolError) else e}" + ("\n\n詳細は .DungeonModelMaster/gui.log にあります。" if "root" in place else ""))
 			return 1
 		start.remember(session.disk.root)
 		window.keep_theme = lambda name: settings.setValue("theme", name)

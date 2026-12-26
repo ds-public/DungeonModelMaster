@@ -211,7 +211,7 @@ def test_render_command(small, store, tmp_path):
 	small("generate", WALL)
 	code, out = small("render", "texture", WALL, "--layer", "all", "--tile", "2x1", "--size", "128", "--variant", "base", "--variant", "c")
 	assert code == 0 and out["data"]["size"] == [128 * 8 + 8 * 7, 64]
-	assert (store.root / ".dmm" / "renders") in __import__("pathlib").Path(out["data"]["file"]).parents
+	assert (store.root / ".DungeonModelMaster" / "renders") in __import__("pathlib").Path(out["data"]["file"]).parents
 	assert small("render", "texture", WALL, "--out", str(tmp_path / "a.png"))[0] == 0 and (tmp_path / "a.png").is_file()
 	small("set", WALL, "seed=99")
 	assert small("render", "texture", WALL)[1]["warnings"][0]["code"] == "stale"

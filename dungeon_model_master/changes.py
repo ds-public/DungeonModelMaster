@@ -5,6 +5,7 @@ from pathlib import Path
 
 from . import export, work
 from .assets import about, history, jsonio, lock
+from .assets.places import STATE
 from .assets.store import Store, Target
 from .errors import ToolError
 from .texture import images
@@ -94,7 +95,7 @@ def save_by_human(store, pending, base, text, force=False):
 
 
 def presets_path(store):
-	return store.root / ".dmm" / "presets.json"
+	return store.root / STATE / "presets.json"
 
 
 def load_presets(store):

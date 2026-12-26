@@ -20,7 +20,7 @@ from test_shape import make, open_edges, ready, volume  # noqa: F401
 
 S = "stone_ruins"
 T = f"{S}/textures/leafy"
-PROJECT = Path(__file__).resolve().parents[2]
+SAMPLE = Path(__file__).resolve().parents[2] / "Samples" / "DungeonModel"
 
 
 def picture(path, size=(120, 80), kind="PNG", color=(40, 160, 60), clear=True):
@@ -210,14 +210,14 @@ def test_ground_shapes():
 # 森のセット
 
 def test_forest_is_valid():
-	results = editing.validate(Store(PROJECT), None)
+	results = editing.validate(Store(SAMPLE), None)
 	forest = [r for r in results if r["target"].startswith("forest")]
 	assert len(forest) > 60 and not [r for r in forest if r["issues"]]
 
 
 def test_forest_boards_are_whole():
 	"""板の縦横比が、貼る絵と大きく違わない。"""
-	store = Store(PROJECT)
+	store = Store(SAMPLE)
 	names = [n for n in store.names("forest", "parts") if n.startswith("board_")]
 	assert len(names) >= 8
 	for name in names:

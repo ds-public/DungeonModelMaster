@@ -6,10 +6,10 @@ __pycache__/
 *.egg-info/
 
 # 作業状態、履歴、個人用の表示設定
-.dmm/
+.DungeonModelMaster/
 
 # 生成したテクスチャ。レシピから作り直せる
-assets/*/generated/
+/Samples/*/assets/*/generated/
 output/
 
 # AI が検証作業のために作るファイル。繰り返し使う開発用のものだけを管理する

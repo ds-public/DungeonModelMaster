@@ -20,9 +20,9 @@
 
 ## 開発
 
-- 準備: `setup.bat dev`。コマンド: `dmm.bat`（例: `./dmm.bat list`）。GUI: `dmm-gui.bat`（プロジェクトを選ぶ画面で始まる）。`dmm.bat` の対象は、`--root <フォルダ>` で指定しなければツールのフォルダとする。
+- 準備: `setup.bat dev`。コマンド: `dmm.bat`（例: `./dmm.bat list`）。GUI: `dmm-gui.bat`（プロジェクトを選ぶ画面で始まる）。`dmm.bat` の対象は、`--root <フォルダ>` で指定しなければ見本の `Samples/DungeonModel` とする。
 - 試験: `.venv/Scripts/python.exe -m pytest -q`。変更したら全件を通す。
-- `assets/` の内容は、ファイルを直接編集せず `dmm` で変更する。
+- `Samples/DungeonModel/assets/` の内容は、ファイルを直接編集せず `dmm` で変更する。
 - 実装は `development` ブランチで行う。`master` への取り込みは、利用者の許可を得てから行う。
 
 ## フォルダ構成
@@ -36,7 +36,7 @@ DungeonFloorMaster と揃える（確定）。
 | `dungeon_model_master/` | ソフトウェアの本体（Python パッケージ）。`src/` を挟まない |
 | `packages/` | DungeonFloorMaster と共有するパッケージ |
 | `unity/` | `dmm unity` が利用先に置く、Unity 用のツールとシェーダーの原本。ソフトウェアの一部とする |
-| `assets/` | 作成したセット |
+| `Samples/DungeonModel/` | 見本のプロジェクト。作成したセット（`assets/`）と、書き出し先（`output/`、Git で管理しない） |
 
 `.claude/` は PC ごとに用意し、Git で管理しない。
 
