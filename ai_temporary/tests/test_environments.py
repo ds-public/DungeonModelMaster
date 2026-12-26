@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import shutil
 
 import numpy as np
 import pytest
@@ -12,6 +13,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QWheelEvent  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QFormLayout, QInputDialog, QMessageBox, QSpinBox  # noqa: E402
 
 from dungeon_kit import catalog, daytime  # noqa: E402
@@ -338,3 +340,27 @@ def test_labels_in_order(gui):  # noqa: F811
 	# 画面に出る文に、以前の表記が残っていない
 	for path in (PROJECT / "dungeon_model_master/gui").glob("*.py"):
 		assert not [w for w in ("識別名", "識別子", "メモ") if w in path.read_text(encoding="utf-8")], path.name
+
+
+@needs_gpu
+def test_fall_moves_without_still_parts(gui, dmm, root):  # noqa: F811
+	"""動かないパーツが 1 つもない森でも、降らせる絵と草木が動き続ける。"""
+	s, canvas = gui.session, gui.dungeon
+	shutil.copytree(SAMPLE / "assets/forest", root / "assets/forest")
+	assert dmm("generate", "forest")[0] == 0
+	dmm("work", "end")
+	s.poll()
+	s.choose_set("forest")
+	assert s.view["set"] == "forest"
+	gui.tabs.setCurrentIndex(1)
+	canvas.grab()
+	scene, = canvas.scenes.values()
+	assert scene.groups == [] and scene.fall and scene.playing and canvas.player.isActive()
+	gui.lights.fall.setChecked(False)
+	canvas.grab()
+	assert not scene.fall and scene.playing
+	gui.lights.fall.setChecked(True)
+	canvas.grab()
+	before = canvas.time
+	QTest.qWait(200)
+	assert scene.fall["texture"] == ["leaf_green"] and canvas.time > before

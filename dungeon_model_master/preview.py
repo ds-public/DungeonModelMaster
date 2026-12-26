@@ -476,8 +476,8 @@ class Scene:
 
 	@property
 	def playing(self):
-		"""動き続けるものがあるか。"""
-		return bool(self.groups and (self.fall or self.clouds or any(clip or self._flows(item.part) or any("sway" in i for i in self.part(item.part).get("assembly", ())) for item, clip, _ in self.moving) or any("flicker" in light for _, light, *_ in self.lights)))
+		"""動き続けるものがあるか。森のように、動かないパーツが 1 つもなければ、groups は空になる。"""
+		return self.groups is not None and bool((self.fall or self.clouds or any(clip or self._flows(item.part) or any("sway" in i for i in self.part(item.part).get("assembly", ())) for item, clip, _ in self.moving) or any("flicker" in light for _, light, *_ in self.lights)))
 
 	def _look(self, item):
 		"""置いたものに当たる光を決める (届く点光源の番号, 環境光)。"""
