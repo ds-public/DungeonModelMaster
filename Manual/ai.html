@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>AI にパーツを頼む - DungeonModelMaster ユーザーズマニュアル</title>
+	<link rel="icon" href="../dungeon_model_master/gui/dungeon_model_master.png">
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<header>
+		<img src="../dungeon_model_master/gui/dungeon_model_master.png" alt="">
+		<strong>DungeonModelMaster</strong>
+		<span>ユーザーズマニュアル</span>
+	</header>
+	<div class="page">
+		<nav aria-label="目次">
+			<ul>
+				<li><a href="index.html">はじめに</a></li>
+				<li><a href="gui.html">画面で確認して直す</a></li>
+				<li><a href="ai.html" aria-current="page">AI にパーツを頼む</a></li>
+				<li><a href="commands.html">AI 向けのコマンド</a></li>
+				<li><a href="export.html">ゲームやマップで使う</a></li>
+				<li><a href="samples.html">見本</a></li>
+				<li><a href="trouble.html">困ったとき</a></li>
+				<li><a href="../ReleaseNote/index.html">リリースノート</a></li>
+			</ul>
+		</nav>
+		<main>
+			<h1>AI にパーツを頼む</h1>
+			<p>Claude Code など、コマンドを実行できる AI にパーツの作成を頼めます。ツール自体に AI は入っていません。</p>
+			<h2 id="first">最初の頼み方</h2>
+			<p>Claude Code で、このツールのフォルダを開いて頼みます。画面でパーツセットを開いておくと、AI はそれを対象にします。</p>
+			<blockquote>黄色みがかった茶色で、ところどころ苔が生えたレンガの壁を作ってください。</blockquote>
+			<p>別のフォルダで動いている AI に頼むときは、ツールの場所と、最初に読むものを伝えます。</p>
+			<blockquote>「（このフォルダの場所）\dmm.bat」で、迷宮のパーツを作ってください。最初に、同じフォルダの Manual\commands.html を読んで、使い方を確かめてください。<br>プロジェクトは「（データを置く場所）\MyModels」を使い、「地下牢」のパーツセットを、青黒い石で作ってください。</blockquote>
+			<h2 id="words">言葉の例</h2>
+			<p>見た目をそのまま言葉にします。数値やファイル名は要りません。</p>
+			<div class="table">
+				<table>
+					<thead>
+						<tr><th>したいこと</th><th>例</th></tr>
+					</thead>
+					<tbody>
+						<tr><td>作る</td><td>「この壁に合う、鉄の格子戸の付いた壁も作って」</td></tr>
+						<tr><td>直す</td><td>「苔をもう少し減らして、レンガを少し大きく」</td></tr>
+						<tr><td>見ているものを指す</td><td>「今見ている壁の、上の縁だけ暗くして」</td></tr>
+						<tr><td>部分を直す</td><td>「床の右上にある赤い石だけ、周りと同じ緑にして」</td></tr>
+						<tr><td>動かす</td><td>「扉をもっと重そうに、ゆっくり開くようにして」</td></tr>
+						<tr><td>炎や煙を作る</td><td>「松明の炎を少し大きくして、煙は減らして」「床を這う薄い霧を作って」</td></tr>
+						<tr><td>手持ちの画像を使う</td><td>「この画像を、床のテクスチャに取り込んで」</td></tr>
+						<tr><td>別の雰囲気で作る</td><td>「石の遺跡を元に、青黒い石の地下牢のセットを作って」</td></tr>
+						<tr><td>戻す</td><td>「さっきの変更を取り消して」</td></tr>
+						<tr><td>書き出す</td><td>「書き出して」「Unity に入れて」</td></tr>
+					</tbody>
+				</table>
+			</div>
+			<ul>
+				<li>「今見ている」で通じるのは、画面で選んでいるパーツと視点を、AI が読めるためです。</li>
+				<li>画面で開いているものとは別のプロジェクトを変えるときと、画面を閉じて頼むときは、<strong>対象のプロジェクトのフォルダを伝えてください</strong>。</li>
+				<li>画面は開いたままで構いません。AI が読むのは保存した内容だけなので、<strong>頼む前に <kbd>Ctrl</kbd>＋<kbd>S</kbd> で保存してください</strong>。</li>
+			</ul>
+			<h2 id="lock">「作業中」と表示されたら</h2>
+			<p>AI の作業中は、画面全体が暗くなり、操作できません。終わると元に戻り、新しい内容が表示されます。</p>
+			<p>AI が途中で止まったときは、AI が動いていないことを確かめて、「強制解除」を押します。その後、AI は作業を始め直すまで、データを変更できません。</p>
+			<h2 id="ask">保存していない変更があると尋ねられたら</h2>
+			<p>保存していない変更がある間に AI が作業を始めようとすると、画面に確認が出ます。保存して始めるか、保存せずに始めるか、始めさせないかを選びます。90 秒答えないと、AI は作業をやめて知らせます。</p>
+		</main>
+	</div>
+</body>
+</html>

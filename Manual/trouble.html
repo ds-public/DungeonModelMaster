@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>困ったとき - DungeonModelMaster ユーザーズマニュアル</title>
+	<link rel="icon" href="../dungeon_model_master/gui/dungeon_model_master.png">
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<header>
+		<img src="../dungeon_model_master/gui/dungeon_model_master.png" alt="">
+		<strong>DungeonModelMaster</strong>
+		<span>ユーザーズマニュアル</span>
+	</header>
+	<div class="page">
+		<nav aria-label="目次">
+			<ul>
+				<li><a href="index.html">はじめに</a></li>
+				<li><a href="gui.html">画面で確認して直す</a></li>
+				<li><a href="ai.html">AI にパーツを頼む</a></li>
+				<li><a href="commands.html">AI 向けのコマンド</a></li>
+				<li><a href="export.html">ゲームやマップで使う</a></li>
+				<li><a href="samples.html">見本</a></li>
+				<li><a href="trouble.html" aria-current="page">困ったとき</a></li>
+				<li><a href="../ReleaseNote/index.html">リリースノート</a></li>
+			</ul>
+		</nav>
+		<main>
+			<h1>困ったとき</h1>
+			<div class="table">
+				<table>
+					<thead>
+						<tr><th>状況</th><th>対処</th></tr>
+					</thead>
+					<tbody>
+						<tr><td>画面が開かない</td><td><code>setup.bat</code> を実行し直す。フォルダを移動した後や、Python を更新した後にも起きる。直らなければ、プロジェクトの <code>.DungeonModelMaster\gui.log</code> の内容を AI に伝える</td></tr>
+						<tr><td>プレビューにテクスチャが出ない</td><td>ツールのフォルダで <code>.\dmm.bat generate</code> を実行する。見本以外なら、<code>.\dmm.bat --root &lt;フォルダ&gt; generate</code> とする</td></tr>
+						<tr><td>プレビューが映らない</td><td>グラフィックスのドライバーを更新する</td></tr>
+						<tr><td>「作業中」のまま戻らない</td><td>AI が途中で止まっている。AI が動いていないことを確かめ、「強制解除」を押す</td></tr>
+						<tr><td>AI が、作業を始められないと言う</td><td>保存していない変更がある画面で、作業を始めさせなかったか、90 秒の間に答えがなかった。変更を保存するか破棄してから、もう一度頼む</td></tr>
+						<tr><td>AI が変えたものが、画面に出ない</td><td>画面で開いているプロジェクトと、AI が変えたプロジェクトが違う。対象のフォルダを AI に伝える</td></tr>
+						<tr><td>画面で変えた内容が、AI に伝わらない</td><td>AI が読むのは保存した内容だけ。<kbd>Ctrl</kbd>＋<kbd>S</kbd> で保存する</td></tr>
+						<tr><td>プロジェクトが、リストに出ない</td><td>「リストに無い既存のプロジェクトフォルダを選ぶ」で選び直す</td></tr>
+						<tr><td>「プロジェクトの管理ファイルが複数あります」と表示される</td><td>プロジェクトのフォルダの直下にある、<code>.dmm.json</code> で終わるファイルを、フォルダと同じ名前のものだけにする</td></tr>
+						<tr><td>保存する前に、異常終了した</td><td>同じプロジェクトを開き、バックアップを読み込む。最後にバックアップを取ったときの変更に戻る</td></tr>
+						<tr><td>DungeonFloorMaster に、直したものが出ない</td><td>AI に書き出しを頼む。パーツセットを複製して使っている場合は、複製し直す</td></tr>
+						<tr><td>Unity のメニューに出てこない</td><td>Console の赤いエラーを AI に伝える。ほかのスクリプトのエラーでも出なくなる</td></tr>
+						<tr><td>Unity への複製が止まった</td><td>利用先でファイルが変わっている。上書きしてよいかを確かめて、AI に伝える</td></tr>
+						<tr><td>Unity に正しく入ったか確かめたい</td><td>シーンを保存し、<code>Tools/DungeonModelMaster/Verify Models</code> を実行する</td></tr>
+					</tbody>
+				</table>
+			</div>
+			<h2 id="license">ライセンス</h2>
+			<p>このソフトウェアは MIT ライセンスで公開しています。全文は、「ヘルプ」の「このソフトウェアについて」か、ツールのフォルダにある <code>LICENSE.ja.txt</code>（日本語の参考訳）と <code>LICENSE.txt</code>（英語の原文）で読めます。</p>
+			<p>Copyright (c) 2026 DS-Works</p>
+		</main>
+	</div>
+</body>
+</html>

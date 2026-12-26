@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>ゲームやマップで使う - DungeonModelMaster ユーザーズマニュアル</title>
+	<link rel="icon" href="../dungeon_model_master/gui/dungeon_model_master.png">
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<header>
+		<img src="../dungeon_model_master/gui/dungeon_model_master.png" alt="">
+		<strong>DungeonModelMaster</strong>
+		<span>ユーザーズマニュアル</span>
+	</header>
+	<div class="page">
+		<nav aria-label="目次">
+			<ul>
+				<li><a href="index.html">はじめに</a></li>
+				<li><a href="gui.html">画面で確認して直す</a></li>
+				<li><a href="ai.html">AI にパーツを頼む</a></li>
+				<li><a href="commands.html">AI 向けのコマンド</a></li>
+				<li><a href="export.html" aria-current="page">ゲームやマップで使う</a></li>
+				<li><a href="samples.html">見本</a></li>
+				<li><a href="trouble.html">困ったとき</a></li>
+				<li><a href="../ReleaseNote/index.html">リリースノート</a></li>
+			</ul>
+		</nav>
+		<main>
+			<h1>ゲームやマップで使う</h1>
+			<h2 id="export">書き出す</h2>
+			<p>AI に「書き出して」と頼みます。検査に通ったパーツセットが、プロジェクトの <code>output</code> に書き出されます。</p>
+			<h2 id="floor">DungeonFloorMaster で使う</h2>
+			<p>マップを作る DungeonFloorMaster では、フロアを作るときに、パーツセットの <code>セット名.set.json</code> を選びます。先に書き出しておく必要があります。</p>
+			<ul>
+				<li>パーツとパーティクルの名前、説明、置き方と、環境が、マップの側でも使われます。</li>
+				<li>パーツを直したときは、書き出し直すと、マップの側にも反映します。</li>
+			</ul>
+			<p class="note">マップで使っているパーツの ID を変えるか、パーツを除外すると、マップで見つからなくなります。</p>
+			<h2 id="unity">Unity で使う</h2>
+			<p>Unity 6 と URP、Linear 色空間を対象とします。</p>
+			<ol>
+				<li>AI に「Unity に入れて」と、置き場所のフォルダを伝えます。</li>
+				<li>Unity でメニューの <code>Tools/DungeonModelMaster/Import</code> を実行します。マテリアル、Prefab、AnimationClip ができます。</li>
+				<li>作られた <code>Models/種類/Prefabs</code> の Prefab をシーンに置きます。</li>
+			</ol>
+			<p>置き場所が <code>Assets/DungeonModelMaster</code> 以外の場合は、先に <code>Tools/DungeonModelMaster/Settings</code> で取り込むフォルダを指定します。</p>
+			<p class="note">Unity 用のツールは、パーティクル、続けて動く絵や点光源の動き、透過、風の揺れ、環境、置き方に対応していません。</p>
+			<h3>並べ方</h3>
+			<p>1 グリッドは 5×5 m です。</p>
+			<div class="table">
+				<table>
+					<thead>
+						<tr><th>パーツ</th><th>置く場所</th></tr>
+					</thead>
+					<tbody>
+						<tr><td>床、天井</td><td>グリッドの中央。高さは床と同じにする（天井の高さはモデルに含まれる）</td></tr>
+						<tr><td>壁、扉付きの壁、通路のアーチ</td><td>グリッドの境界の中央。壁は Prefab の +Z をグリッドの内側に向ける</td></tr>
+						<tr><td>扉</td><td>扉付きの壁と同じ位置</td></tr>
+						<tr><td>柱</td><td>グリッドの角。壁の端が見える場所と、外向きの角には必ず置く</td></tr>
+						<tr><td>樽などの置物</td><td>好きな場所の床</td></tr>
+					</tbody>
+				</table>
+			</div>
+			<p>壁は片面だけなので、境界の両側から見える場所には 2 枚を背中合わせに置きます。</p>
+			<h3>扉を動かす</h3>
+			<p><code>door_open</code>、<code>door_close</code>、<code>gate_open</code>、<code>gate_close</code> などの AnimationClip を、扉の Prefab の一番上に Animator を付けて再生します。Animator と Animator Controller は作られないため、ゲームに合う方法で用意してください。</p>
+			<ul>
+				<li><code>door_open_back</code> と <code>door_close_back</code> は、扉の裏の側から開閉するときに使います。開ける人のいる側で選ぶと、扉は常に奥へ開きます。</li>
+				<li><code>Scripts/Verification/DoorLoop.cs</code> が、Controller を使わずに再生する例になります。</li>
+				<li>効果音などの合図は、Animation Event として入っています。</li>
+			</ul>
+			<h3>再び取り込んだとき</h3>
+			<p>モデル、テクスチャ、アニメーションは新しくなります。マテリアルの調整値、読み込み設定、シーンや Prefab からの参照は変わりません。</p>
+			<p>書き出したファイルを Unity の側で書き換えると、次の複製は上書きを防ぐために止まります。直したい点は AI に伝えてください。</p>
+			<h3>明るさ</h3>
+			<p>光の弱まり方が違うため、見え方はこのツールと同じにはなりません。<code>Tools/DungeonModelMaster/Verify Models</code> が作る確認用のシーン <code>Scenes/DungeonPreview</code> は、このツールの既定に近づけてあります。</p>
+			<div class="table">
+				<table>
+					<thead>
+						<tr><th>項目</th><th>値</th></tr>
+					</thead>
+					<tbody>
+						<tr><td>点光源</td><td>強さ 22、範囲 30、色 (1.0, 0.936, 0.858)</td></tr>
+						<tr><td>環境光</td><td>単色 (0.67, 0.66, 0.60)</td></tr>
+						<tr><td>フォグ</td><td>Linear、黒、5 m から 27 m</td></tr>
+					</tbody>
+				</table>
+			</div>
+			<h2 id="godot">Godot で使う</h2>
+			<p>Godot 4.8 で、見本の FBX とテクスチャを読み込んで表示できることを確かめています。変換ツールはないため、マテリアルと扉の動きは Godot の側で用意します。</p>
+			<ol>
+				<li><code>dmm export セット名 --to &lt;フォルダ&gt;</code> で書き出し、できた <code>Models</code> をプロジェクトに置きます。大きさや向きの調整は要りません。</li>
+				<li>読み込んだモデルの材質と同じ名前のテクスチャを使い、StandardMaterial3D を作って割り当てます。</li>
+			</ol>
+			<div class="table">
+				<table>
+					<thead>
+						<tr><th>StandardMaterial3D の項目</th><th>設定</th></tr>
+					</thead>
+					<tbody>
+						<tr><td>Albedo の Texture</td><td><code>材質名_color.png</code></td></tr>
+						<tr><td>Normal Map</td><td>有効にして <code>材質名_normal.png</code>。緑の反転は要らない</td></tr>
+						<tr><td>Vertex Color の Use as Albedo、Is sRGB</td><td>両方とも有効（モデルの陰影を使う）</td></tr>
+						<tr><td>Roughness、Specular</td><td>1、0</td></tr>
+					</tbody>
+				</table>
+			</div>
+			<p>表示を確かめたときの値は次のとおりです。調整の出発点にしてください。</p>
+			<div class="table">
+				<table>
+					<thead>
+						<tr><th>項目</th><th>値</th></tr>
+					</thead>
+					<tbody>
+						<tr><td>OmniLight3D</td><td>Energy 22、Range 30、Attenuation 2、色 (1.0, 0.936, 0.858)</td></tr>
+						<tr><td>環境光</td><td>単色 (0.67, 0.66, 0.60)</td></tr>
+						<tr><td>フォグ</td><td>Mode は Depth、黒、Density 1、5 m から 27 m、Curve 1</td></tr>
+					</tbody>
+				</table>
+			</div>
+			<p>アニメーションの JSON の値は、符号を変えずに使えます。形式は、ツールのフォルダの <code>documents\06-Animation.md</code> にあります。</p>
+		</main>
+	</div>
+</body>
+</html>

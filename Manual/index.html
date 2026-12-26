@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>はじめに - DungeonModelMaster ユーザーズマニュアル</title>
+	<link rel="icon" href="../dungeon_model_master/gui/dungeon_model_master.png">
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<header>
+		<img src="../dungeon_model_master/gui/dungeon_model_master.png" alt="">
+		<strong>DungeonModelMaster</strong>
+		<span>ユーザーズマニュアル</span>
+	</header>
+	<div class="page">
+		<nav aria-label="目次">
+			<ul>
+				<li><a href="index.html" aria-current="page">はじめに</a></li>
+				<li><a href="gui.html">画面で確認して直す</a></li>
+				<li><a href="ai.html">AI にパーツを頼む</a></li>
+				<li><a href="commands.html">AI 向けのコマンド</a></li>
+				<li><a href="export.html">ゲームやマップで使う</a></li>
+				<li><a href="samples.html">見本</a></li>
+				<li><a href="trouble.html">困ったとき</a></li>
+				<li><a href="../ReleaseNote/index.html">リリースノート</a></li>
+			</ul>
+		</nav>
+		<main>
+			<h1>はじめに</h1>
+			<p>DungeonModelMaster は、グリッドで作られた迷宮を歩く 3D ダンジョン RPG の、パーツの 3D モデル（FBX）とテクスチャを作るツールです。壁、扉付きの壁、床、天井、柱、階段、置物、炎や霧などを作れます。</p>
+			<p>基本の使い方は、<strong>AI がパーツを作り、人間が画面で確認して、言葉で直してもらう</strong>ことです。画面には、形や絵を編集する機能も、AI に指示する機能もありません。指示は Claude Code などの AI に書きます。</p>
+			<figure>
+				<a href="images/window_preview.png"><img src="images/window_preview.png" alt="主画面。左にパーツの一覧、中央に迷宮のプレビュー、右に外観設定が並ぶ"></a>
+				<figcaption>主画面。見本の「石の遺跡」をプレビューで歩いているところ</figcaption>
+			</figure>
+			<h2 id="setup">導入</h2>
+			<p>必要なものは、Windows 11、Python 3.15、OpenGL 3.3 以上に対応したグラフィックス、インターネット接続です。</p>
+			<ol>
+				<li><a href="https://www.python.org/">Python</a> 3.15 を導入し、PATH に登録します。</li>
+				<li>PowerShell を開き、このツールのフォルダで次を実行します。このフォルダの中だけに、必要なライブラリを導入します。</li>
+			</ol>
+			<pre><code>.\setup.bat</code></pre>
+			<p><code>Setup completed.</code> と表示されたら、続けて見本のテクスチャを生成します。30 秒ほど掛かります。</p>
+			<pre><code>.\dmm.bat generate</code></pre>
+			<p>フォルダを移動した場合と、Python を更新した場合は、<code>setup.bat</code> をもう一度実行してください。</p>
+			<h2 id="start">見本を開く</h2>
+			<p><code>dmm-gui.bat</code> をダブルクリックすると、プロジェクトを選ぶ画面が開きます。始めは、見本の <code>Samples\DungeonModel</code> が並んでいます。選んで「開く」を押します。</p>
+			<p>「プレビュー」のタブを開き、迷宮を 1 度クリックすると、<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> で中を歩けます。</p>
+			<p class="note">画面で変えた名前やプロパティは、<kbd>Ctrl</kbd>＋<kbd>S</kbd> を押すまでファイルに保存しません。AI の変更は、直ちにファイルに保存されます。</p>
+			<h2 id="flow">作業の流れ</h2>
+			<ol>
+				<li><strong>ほしいパーツを、AI に言葉で頼む。</strong> <a href="ai.html">AI にパーツを頼む</a></li>
+				<li><strong>人間が画面で確かめる。</strong> <a href="gui.html">画面で確認して直す</a></li>
+				<li><strong>直してほしい点を AI に伝え、納得できるまで繰り返す。</strong> AI の変更は、開いている画面に自動で反映されます。</li>
+				<li><strong>書き出して使う。</strong> <a href="export.html">ゲームやマップで使う</a></li>
+			</ol>
+			<h2 id="words">用語</h2>
+			<div class="table">
+				<table>
+					<thead>
+						<tr><th>名前</th><th>内容</th></tr>
+					</thead>
+					<tbody>
+						<tr><td>プロジェクト</td><td>パーツセットをまとめたフォルダ。中の <code>assets</code> に制作データ、<code>output</code> に書き出したものが入る</td></tr>
+						<tr><td>パーツセット</td><td>同じ雰囲気のパーツの集まり。見本には「石の遺跡」と「森」がある</td></tr>
+						<tr><td>パーツ</td><td>壁、扉、床、天井、柱、階段、置物、壁や床に貼る模様などの 3D モデル</td></tr>
+						<tr><td>パーティクル</td><td>炎、煙、霧など、常に正面を向く板で表すもの</td></tr>
+						<tr><td>テクスチャ</td><td>パーツに貼る絵。色と、凹凸を表す法線マップの組</td></tr>
+						<tr><td>環境</td><td>光、フォグ、空、色味、画面の演出をまとめた設定。パーツセットごとに 16 個まで</td></tr>
+						<tr><td>ID</td><td>ファイルやマップのデータで使う、半角の名前。表示する「名前」と「説明」には日本語を使える</td></tr>
+					</tbody>
+				</table>
+			</div>
+			<p>人物やモンスター、石像などの有機的な形と、当たり判定のデータは作れません。</p>
+		</main>
+	</div>
+</body>
+</html>

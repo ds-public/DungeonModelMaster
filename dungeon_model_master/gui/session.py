@@ -168,6 +168,17 @@ class Session(QObject):
 		except (ToolError, OSError):
 			return name
 
+	def selected_title(self):
+		"""一覧で選んでいるものの表示用の名前。なければ ID。選んでいなければ、空。"""
+		text = self.view["selected"]
+		if not text:
+			return ""
+		target = parse_target(text)
+		try:
+			return self.store.load(target).get("name") or target.name
+		except (ToolError, OSError):
+			return target.name
+
 	def relabel(self, target, **labels):
 		"""表示用の名前と説明を変える。空なら項目を取り除く。変えられたら True。"""
 		if self.busy:

@@ -5,8 +5,8 @@ import time
 from pathlib import Path
 
 from dungeon_kit.render import Renderer
-from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
-from PySide6.QtGui import QActionGroup, QColor, QPainter
+from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer, QUrl
+from PySide6.QtGui import QActionGroup, QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import QAbstractButton, QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
 
 from .. import preview
@@ -18,6 +18,7 @@ from . import placement, sets, start, theme, tips
 from .canvas import DungeonCanvas, PartCanvas, TextureCanvas
 from .controls import ControlDialog
 from .environments import EnvironmentPanel
+from .help import AboutDialog, ROOT
 from .panels import AssetList, HistoryDialog, MapPanel, PreviewDialog, TIMES, scroll
 from .properties import PropertyPanel
 from .qt_dialogs import FileDialog
@@ -418,6 +419,8 @@ class MainWindow(QMainWindow):
 		for canvas in (self.dungeon, self.asset.part, self.asset.texture):
 			canvas.status.connect(lambda text, canvas=canvas: self._status(canvas, text))
 		session.reloaded.connect(self._show_status)
+		session.selected.connect(lambda _: self._show_status())
+		session.relabeled.connect(lambda _: self._show_status())
 		session.viewChanged.connect(self._changed)
 		session.reloaded.connect(self.dungeon.reload)
 		session.amended.connect(lambda _: self.dungeon.reload())
@@ -467,7 +470,7 @@ class MainWindow(QMainWindow):
 		menu = self.menuBar().addMenu("ファイル")
 		menu.addAction("プロジェクトを開く…", self.open_project)
 		menu.addSeparator()
-		self.keep = menu.addAction("保存", self.save)
+		self.keep = menu.addAction("プロジェクトを保存", self.save)
 		self.keep.setShortcut("Ctrl+S")
 		self.drop = menu.addAction("未保存の変更を破棄…", self._drop)
 		menu.addSeparator()
@@ -489,6 +492,19 @@ class MainWindow(QMainWindow):
 		self.tips_action = menu.addAction("TIPS を表示", lambda: self.set_tips(self.tips_action.isChecked()))
 		self.tips_action.setCheckable(True)
 		self.tips_action.setChecked(Tips.enabled)
+		menu = self.menuBar().addMenu("ヘルプ")
+		menu.addAction("このソフトウェアについて", lambda: AboutDialog(self).exec())
+		menu.addSeparator()
+		menu.addAction("マニュアル", lambda: self._page("Manual")).setShortcut("F1")
+		menu.addAction("リリースノート", lambda: self._page("ReleaseNote"))
+		menu.addSeparator()
+		menu.addAction("プレビューの操作方法…", self.show_controls)
+
+	def _page(self, folder):
+		"""説明書を、既定のブラウザで開く。"""
+		page = ROOT / folder / "index.html"
+		if not (page.is_file() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(page)))):
+			self._tell(f"開けません: {page}")
 
 	def _describe(self):
 		"""部品とメニューに説明を付ける。左右の領域の中身は、それぞれが付ける。"""
@@ -758,7 +774,7 @@ class MainWindow(QMainWindow):
 			self._show_status()
 
 	def _show_status(self):
-		self.info.setText(f"{self.session.set_title()}  |  {self.told}")
+		self.info.setText("  |  ".join(t for t in (self.session.set_title(), self.session.selected_title(), self.told) if t))
 
 	def _tell(self, text):
 		self.news.setText(text)

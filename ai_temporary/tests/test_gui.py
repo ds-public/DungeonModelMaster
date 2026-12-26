@@ -14,13 +14,13 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSettings, QTimer, Qt  # noqa: E402
 from PySide6.QtGui import QAction, QDragEnterEvent, QKeySequence, QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QMessageBox, QPushButton  # noqa: E402
 
-from dungeon_model_master import backup, changes, preview, work  # noqa: E402
+from dungeon_model_master import __version__, backup, changes, preview, work  # noqa: E402
 from dungeon_model_master.assets import environments, formats, jsonio  # noqa: E402
 from dungeon_model_master.assets.store import parse_target  # noqa: E402
 from dungeon_model_master.errors import ToolError  # noqa: E402
-from dungeon_model_master.gui import panels, placement, window as windows  # noqa: E402
+from dungeon_model_master.gui import help as helps, panels, placement, tips, window as windows  # noqa: E402
 from dungeon_model_master.gui.__main__ import chosen  # noqa: E402
 from dungeon_model_master.gui.session import Session  # noqa: E402
 
@@ -494,7 +494,7 @@ def test_asset_view(gui, ready):
 def test_list(gui):
 	items = gui.assets
 	items.search.setText("pillar")
-	assert [i.toolTip().splitlines()[0] for i in items._each() if not i.isHidden()] == ["pillar", "pillar_stream"]
+	assert [i.toolTip().splitlines()[0] for i in items._each() if not i.isHidden()] == ["ID: pillar", "ID: pillar_stream"]
 	items.search.clear()
 	items.kind.setCurrentIndex(items.kind.findData("animations"))
 	assert len([i for i in items._each() if not i.isHidden()]) == 8
@@ -504,7 +504,7 @@ def test_part_groups(gui):
 	"""「パーツ」のときだけ、種類のタブで絞り込める。どのパーツも、「すべて」のほかの 1 つだけに入る。"""
 	items, tabs = gui.assets, gui.assets.groups
 	def shown():
-		return {i.toolTip().splitlines()[0] for i in items._each() if not i.isHidden()}
+		return {i.toolTip().splitlines()[0].removeprefix("ID: ") for i in items._each() if not i.isHidden()}
 	assert list(tabs.buttons) == ["すべて", "壁", "床", "天井", "柱", "階段", "置物", "環境"] and not tabs.isVisible()
 	assert sorted(k for text, kinds in panels.GROUPS.items() if text != "すべて" for k in kinds) == sorted(panels.formats.PART_KINDS)
 	items.kind.setCurrentIndex(items.kind.findData("parts"))
@@ -593,7 +593,7 @@ def test_changes_are_noticed(gui, ready):
 	ready("work", "end")
 	wait(lambda: not gui.overlay.isVisible(), 1)
 	assert "pillar" in gui.news.text()
-	row = next(i for i in gui.assets._each() if i.toolTip().splitlines()[0] == "pillar")
+	row = next(i for i in gui.assets._each() if i.toolTip().splitlines()[0] == "ID: pillar")
 	assert "更新" in row.text()
 	s.select(f"{S}/parts/pillar")
 	assert "更新" not in row.text()
@@ -1080,3 +1080,94 @@ def test_lively_part(gui):
 		wait(lambda: part.time > 0.1)
 	s.select(f"{S}/parts/barrel")
 	assert not asset.flow.isVisible() and not asset.stream.isActive()
+
+
+def test_help(gui, monkeypatch):
+	"""説明書を開く。場所は、ツールのフォルダから求める。"""
+	opened, shown = [], []
+	monkeypatch.setattr("dungeon_model_master.gui.window.QDesktopServices.openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+	monkeypatch.setattr(helps.AboutDialog, "exec", lambda dialog: shown.append(dialog))
+	menu = next(a.menu() for a in gui.menuBar().actions() if a.text() == "ヘルプ")
+	assert [a.text() for a in menu.actions()] == ["このソフトウェアについて", "", "マニュアル", "リリースノート", "", "プレビューの操作方法…"]
+	for action in menu.actions():
+		if not action.isSeparator():
+			action.trigger()
+	assert [p.rsplit("/", 2)[-2] for p in opened] == ["Manual", "ReleaseNote"] and gui.controls.isVisible()
+	texts = [w.text() for w in shown[0].findChildren(QLabel)]
+	assert len(shown) == 1 and {"DungeonModelMaster", f"Version {__version__}", "DS-Works", "MIT", "Copyright (c) 2026 DS-Works"} <= {*texts} and not tips.missing(shown[0])
+
+
+def test_help_missing(gui, monkeypatch, tmp_path):
+	"""説明書がなければ、理由を示す。"""
+	monkeypatch.setattr(windows, "ROOT", tmp_path)
+	gui._page("Manual")
+	assert "開けません" in gui.news.text()
+
+
+def test_license(gui, monkeypatch, tmp_path):
+	"""ライセンスの全文を、日本語訳と英語の原文で示す。"""
+	opened = []
+	monkeypatch.setattr(helps.LicenseDialog, "exec", lambda dialog: opened.append(dialog))
+	helps.AboutDialog(gui).full.click()
+	tabs = opened[0].tabs
+	assert [tabs.tabText(i) for i in range(tabs.count())] == ["日本語（参考訳）", "English"] and not tips.missing(opened[0])
+	japanese, english = (tabs.widget(i).toPlainText() for i in range(2))
+	assert "無償で許可" in japanese and "Permission is hereby granted" in english and all(helps.RIGHTS in t for t in (japanese, english))
+	# ファイルがなくても、画面は開ける
+	monkeypatch.setattr(helps, "ROOT", tmp_path)
+	assert "読み込めません" in helps.LicenseDialog(gui).tabs.widget(0).toPlainText()
+
+
+@pytest.mark.parametrize("tab", (0, 1))
+def test_status_names_selected(gui, tab):
+	"""左下には、どちらの表示でも、選んだものの名前をすぐに示す。名前がなければ ID を示す。"""
+	s = gui.session
+	gui.tabs.setCurrentIndex(tab)
+	QTest.qWait(50)
+	def shown():
+		return gui.info.text().split("  |  ")[:2]
+	def pick(id):
+		row = next(i for i in gui.assets._each() if i.data(Qt.ItemDataRole.UserRole) == f"{S}/parts/{id}")
+		gui.assets.items.setCurrentItem(row)
+		gui.assets.items.scrollToItem(row)
+		QTest.mouseClick(gui.assets.items.viewport(), Qt.MouseButton.LeftButton, pos=gui.assets.items.visualItemRect(row).center())
+	assert s.relabel(parse_target(f"{S}/parts/pillar"), name="石の円柱", memo="")
+	assert s.relabel(parse_target(f"{S}/parts/chest"), name="", memo="")
+	for id, name in (("pillar", "石の円柱"), ("chest", "chest")):
+		pick(id)
+		assert shown() == ["石の遺跡", name]
+	# 描き直しても、名前を変えても、合った内容を保つ
+	QTest.qWait(300)
+	assert shown() == ["石の遺跡", "chest"] and gui.info.text().count("chest") == 1
+	assert s.relabel(parse_target(f"{S}/parts/chest"), name="宝箱", memo="") and shown() == ["石の遺跡", "宝箱"]
+
+
+@pytest.mark.parametrize("target", ("parts/barrel", "particles/torch_fire"))
+def test_asset_mouse(gui, ready, target):
+	"""アセットの 3D 表示は、右ドラッグで動かし、ホイールのクリックで、向き、拡大、位置を初めに戻す。"""
+	R, M, L = Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton, Qt.MouseButton.LeftButton
+	if not gui.session.store.exists(parse_target(f"{S}/{target}")):
+		pytest.skip("試験用のセットにない")
+	gui.tabs.setCurrentIndex(0)
+	gui.session.select(f"{S}/{target}")
+	canvas = gui.asset.part
+	QTest.qWait(100)
+	def state():
+		return canvas.yaw, canvas.pitch, canvas.zoom, tuple(canvas.shift)
+	first = state()
+	drag(canvas, R, (100, 100), (140, 80))
+	assert state()[:3] == first[:3] and canvas.shift[0] > 0 and canvas.shift[1] > 0
+	moved = state()
+	# 右ボタンを続けて押しても、位置を戻さない
+	QTest.mouseDClick(canvas, R, pos=QPoint(100, 100))
+	assert state() == moved
+	drag(canvas, L, (100, 100), (150, 130))
+	canvas.zoom = 2.0
+	assert canvas.yaw != first[0] and canvas.pitch != first[1]
+	# 中ボタンでも動かせ、動かしたときは戻さない
+	before = canvas.shift[0]
+	drag(canvas, M, (100, 100), (140, 100))
+	assert canvas.shift[0] > before and canvas.zoom == 2.0
+	QTest.mouseClick(canvas, M, pos=QPoint(100, 100))
+	QTest.qWait(50)
+	assert state() == first

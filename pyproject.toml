@@ -1,6 +1,6 @@
 [project]
 name = "dungeon-model-master"
-version = "0.1.0"
+version = "0.5.0"
 description = "迷宮パーツの 3D モデルとテクスチャを作成するツール"
 requires-python = ">=3.15"
 

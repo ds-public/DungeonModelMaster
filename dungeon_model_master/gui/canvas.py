@@ -542,7 +542,10 @@ class DungeonCanvas(Canvas):
 
 
 class PartCanvas(Canvas):
-	"""パーツを周りから見る表示。アニメーションの再生にも使う。"""
+	"""パーツを周りから見る表示。アニメーションの再生にも使う。
+
+	左ドラッグで回し、右か中のドラッグで上下左右に動かす。ホイールで拡大し、ホイールのクリックで、すべて初めに戻す。
+	"""
 
 	def __init__(self, session, renderer):
 		super().__init__(session, renderer)
@@ -551,6 +554,7 @@ class PartCanvas(Canvas):
 		self.animation, self.time = None, 0.0
 		self.behavior, self.background = None, "dark"
 		self.target = None
+		self.pressed = None		# ホイールのボタンを押した位置。動かし始めたら None
 		self.reset()
 
 	def reset(self):
@@ -638,8 +642,25 @@ class PartCanvas(Canvas):
 			return ""
 		w, h, d = model.high - model.low
 		if isinstance(model, Effect):
-			return f"{self.target.name}  |  幅 {w:.2f} × 高さ {h:.2f} × 奥行き {d:.2f} m  |  粒子 {model.count} 個  |  {self.elapsed:.0f} ms"
-		return f"{self.target.name}  |  幅 {w:.2f} × 高さ {h:.2f} × 奥行き {d:.2f} m  |  三角形 {model.triangles:,}  |  {self.elapsed:.0f} ms"
+			return f"幅 {w:.2f} × 高さ {h:.2f} × 奥行き {d:.2f} m  |  粒子 {model.count} 個  |  {self.elapsed:.0f} ms"
+		return f"幅 {w:.2f} × 高さ {h:.2f} × 奥行き {d:.2f} m  |  三角形 {model.triangles:,}  |  {self.elapsed:.0f} ms"
+
+	def mousePressEvent(self, event):
+		super().mousePressEvent(event)
+		self.pressed = event.position() if event.button() == Qt.MouseButton.MiddleButton else None
+
+	def mouseMoveEvent(self, event):
+		if self.pressed is not None:
+			if (event.position() - self.pressed).manhattanLength() < SLIP:
+				return
+			self.pressed = None
+		super().mouseMoveEvent(event)
+
+	def mouseReleaseEvent(self, event):
+		super().mouseReleaseEvent(event)
+		if self.pressed is not None and event.button() == Qt.MouseButton.MiddleButton:
+			self.reset()
+		self.pressed = None
 
 	def drag(self, button, dx, dy):
 		if self.pitch is None:
@@ -647,7 +668,7 @@ class PartCanvas(Canvas):
 		if button == Qt.MouseButton.LeftButton:
 			self.yaw = (self.yaw - dx * 0.5) % 360
 			self.pitch = min(89.0, max(-89.0, self.pitch + dy * 0.5))
-		elif button == Qt.MouseButton.MiddleButton:
+		elif button in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton):
 			model = next(iter(self.models.values()), None)
 			if model is None:
 				return
@@ -661,7 +682,11 @@ class PartCanvas(Canvas):
 		self.redraw()
 
 	def mouseDoubleClickEvent(self, event):
-		self.reset()
+		if event.button() == Qt.MouseButton.LeftButton:
+			self.reset()
+		else:
+			# 続けて押しただけでも届く。右ドラッグをやり直したときに、位置を戻さない
+			self.mousePressEvent(event)
 
 
 class TextureCanvas(Canvas):
@@ -705,7 +730,7 @@ class TextureCanvas(Canvas):
 		value = getattr(self, "size_text", None)
 		if value is None or self.target is None:
 			return ""
-		return f"{self.target.name}  |  {value['pixels'][0]}×{value['pixels'][1]} 画素  |  {value['size'][0]:g} × {value['size'][1]:g} m  |  {self.zoom * 100:.0f} %"
+		return f"{value['pixels'][0]}×{value['pixels'][1]} 画素  |  {value['size'][0]:g} × {value['size'][1]:g} m  |  {self.zoom * 100:.0f} %"
 
 	def place(self, painter, picture, area):
 		fit = min(area.width() / picture.width(), area.height() / picture.height()) * 0.96 * self.zoom

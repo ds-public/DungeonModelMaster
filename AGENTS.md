@@ -6,7 +6,7 @@
 
 - [要件定義書](documents/01-Requirements.md) を正本とする。仕様書は `documents/` に格納し、一覧は [README](documents/README.md) に示す。
 - 要件の状態は「確定」「案」「未決」で区別する。「案」と「未決」は、利用者が承認するまで実装の前提にしない。承認されたら要件定義書の状態を更新する。
-- 技術検証（[記録](documents/02-TechnicalVerification.md)）と仕様の策定は完了し、初版（I1～I8）を 2026-12-20 に終えた。経過と、その後の変更は [開発記録](documents/09-DevelopmentLog.md) に残す。使い方は [説明書](documents/08-Manual.md) に示す。検証用の試作 `Prototype/` は削除した（Git の `a032d3d` に残る）。
+- 技術検証（[記録](documents/02-TechnicalVerification.md)）と仕様の策定は完了し、初版（I1～I8）を 2026-12-20 に終えた。経過と、その後の変更は [開発記録](documents/09-DevelopmentLog.md) に残す。使い方は [説明書](Manual/index.html) に示す。検証用の試作 `Prototype/` は削除した（Git の `a032d3d` に残る）。
 
 ## 守ること
 
@@ -24,6 +24,7 @@
 - 試験: `.venv/Scripts/python.exe -m pytest -q`。変更したら全件を通す。
 - パーツセットの指定がない依頼では、画面で開いているセットを対象にし、始める前に対象を伝える。`./dmm.bat current` で調べ、見本以外のプロジェクトなら、以後のコマンドに `--root` を付ける。
 - `Samples/DungeonModel/assets/` の内容は、ファイルを直接編集せず `dmm` で変更する。
+- 画面、コマンド、見本を変えたら、`Manual/` と `ReleaseNote/index.html` も直す。決まりは [08](documents/08-Manual.md) に示す。版は、利用者の指示があったときだけ上げる。
 - 実装は `main` ブランチで行う。
 
 ## フォルダ構成
@@ -35,6 +36,8 @@ DungeonFloorMaster と揃える（確定）。
 | `ai_temporary/` | 自動試験や検証用のファイルなど、削除してもソフトウェアの動作に影響しない開発用のもの。Git で管理するのは `tests/` と `requirements-dev.txt` だけとする |
 | `documents/` | 要件定義書と仕様書 |
 | `dungeon_model_master/` | ソフトウェアの本体（Python パッケージ）。`src/` を挟まない |
+| `Manual/` | 利用者向けの説明書 |
+| `ReleaseNote/` | 利用者向けの更新履歴 |
 | `packages/` | DungeonFloorMaster と共有するパッケージ |
 | `unity/` | `dmm unity` が利用先に置く、Unity 用のツールとシェーダーの原本。ソフトウェアの一部とする |
 | `Samples/DungeonModel/` | 見本のプロジェクト。作成したセット（`assets/`）と、書き出し先（`output/`、Git で管理しない） |

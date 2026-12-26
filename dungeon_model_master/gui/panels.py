@@ -187,7 +187,7 @@ class AssetList(QWidget):
 		new = self.session.unseen(target)
 		item.setData(UNSEEN, new)
 		title, memo = item.data(LABELS)
-		item.setToolTip(target.name + (f"\n{memo}" if memo else ""))
+		item.setToolTip(f"ID: {target.name}" + (f"\n{memo}" if memo else ""))
 		item.setText(f"{title or target.name}{'   ● 更新' if new else ''}\n{KIND_NAMES[target.kind]}  {item.data(Qt.ItemDataRole.UserRole + 2)}")
 		# 印のないものは、配色の文字の色のままとする
 		item.setData(Qt.ItemDataRole.ForegroundRole, QColor(theme.color("notice")) if new else None)

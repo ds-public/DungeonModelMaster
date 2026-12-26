@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>見本 - DungeonModelMaster ユーザーズマニュアル</title>
+	<link rel="icon" href="../dungeon_model_master/gui/dungeon_model_master.png">
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<header>
+		<img src="../dungeon_model_master/gui/dungeon_model_master.png" alt="">
+		<strong>DungeonModelMaster</strong>
+		<span>ユーザーズマニュアル</span>
+	</header>
+	<div class="page">
+		<nav aria-label="目次">
+			<ul>
+				<li><a href="index.html">はじめに</a></li>
+				<li><a href="gui.html">画面で確認して直す</a></li>
+				<li><a href="ai.html">AI にパーツを頼む</a></li>
+				<li><a href="commands.html">AI 向けのコマンド</a></li>
+				<li><a href="export.html">ゲームやマップで使う</a></li>
+				<li><a href="samples.html" aria-current="page">見本</a></li>
+				<li><a href="trouble.html">困ったとき</a></li>
+				<li><a href="../ReleaseNote/index.html">リリースノート</a></li>
+			</ul>
+		</nav>
+		<main>
+			<h1>見本</h1>
+			<p><code>Samples\DungeonModel</code> に、2 つのパーツセットがあります。どちらも AI がコマンドで作りました。DungeonFloorMaster の見本のフロアにも使っています。</p>
+			<h2 id="ruins">石の遺跡</h2>
+			<p>緑と黄土色のまだらな石積みの迷宮です。ID は <code>stone_ruins</code> です。</p>
+			<figure>
+				<a href="images/window_preview.png"><img src="images/window_preview.png" alt="石の遺跡。左に木の扉、奥にアーチと松明、床に光る紋様と草"></a>
+				<figcaption>フロアのタイプ「灯りと装飾」</figcaption>
+			</figure>
+			<ul>
+				<li>石の壁、苔むしたレンガの壁、くぼみのある壁、扉のある壁、通路のアーチ</li>
+				<li>両開きの木の扉、上下に動く鉄の格子戸</li>
+				<li>石の床、光る紋様や光の流れる床、石の天井、かまぼこ天井、鉄格子の天井</li>
+				<li>円柱、光の昇る柱、上り階段と下り階段、木の橋</li>
+				<li>樽、宝箱、松明、草むら、苔、光る紋様</li>
+				<li>松明の炎、床を這う霧、ほこり</li>
+			</ul>
+			<h2 id="forest">森</h2>
+			<p>土手と並木に囲まれた、屋外の森です。ID は <code>forest</code> です。</p>
+			<figure>
+				<a href="images/window_forest.png"><img src="images/window_forest.png" alt="森。太い木の並ぶ小道に、葉が舞っている"></a>
+				<figcaption>「プレビュー」で表示したところ</figcaption>
+			</figure>
+			<ul>
+				<li>低木、針葉樹、並木のある土手の壁と、角に立つ太い木</li>
+				<li>草の茂る床、小道の床、頭上に張り出す枝葉</li>
+				<li>木、低木、草、キノコ。葉と草は風で揺れる</li>
+				<li>フロアの外側に並べる木立と草地</li>
+				<li>画面に舞う葉、花びら、雪、胞子の絵と、背景に使う遠くの森と山並み</li>
+			</ul>
+			<p class="note">見本を残したまま変えたい場合は、<code>Samples\DungeonModel</code> フォルダを別の場所へ複製したものを開いてください。</p>
+		</main>
+	</div>
+</body>
+</html>

@@ -141,7 +141,7 @@ def test_edit_on_screen(gui, ready, root, snapshot):  # noqa: F811
 	bar._type()
 	bar.commit()
 	door = next(i for i in gui.assets._each() if i.data(Qt.ItemDataRole.UserRole) == f"{S}/animations/door_open")
-	assert door.text().startswith("開く\nアニメーション  ") and door.toolTip() == "door_open"
+	assert door.text().startswith("開く\nアニメーション  ") and door.toolTip() == "ID: door_open"
 	bar.name.setText("")
 	bar._type()
 	bar.commit()
@@ -167,7 +167,7 @@ def test_edit_on_screen(gui, ready, root, snapshot):  # noqa: F811
 	assert gui.save() and not s.dirty
 	assert labels(s.store.load(s.target())) == {"name": "Taru", "memo": "a\nb"} == labels(listed(root, "barrel"))
 	assert history.load(s.store, history.numbers(s.store)[-1])["work"]["text"] == "GUI で名前と説明を変更"
-	assert [i.toolTip() for i in gui.assets._each() if i.data(Qt.ItemDataRole.UserRole) == BARREL] == ["barrel\na\nb"]
+	assert [i.toolTip() for i in gui.assets._each() if i.data(Qt.ItemDataRole.UserRole) == BARREL] == ["ID: barrel\na\nb"]
 	assert bar.name.text() == "Taru" and bar.memo.toPlainText() == "a\nb"
 	gui.assets.search.setText("taru")
 	assert [i.data(Qt.ItemDataRole.UserRole) for i in gui.assets._each() if not i.isHidden()] == [BARREL]

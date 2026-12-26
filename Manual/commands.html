@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>AI 向けのコマンド - DungeonModelMaster ユーザーズマニュアル</title>
+	<link rel="icon" href="../dungeon_model_master/gui/dungeon_model_master.png">
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<header>
+		<img src="../dungeon_model_master/gui/dungeon_model_master.png" alt="">
+		<strong>DungeonModelMaster</strong>
+		<span>ユーザーズマニュアル</span>
+	</header>
+	<div class="page">
+		<nav aria-label="目次">
+			<ul>
+				<li><a href="index.html">はじめに</a></li>
+				<li><a href="gui.html">画面で確認して直す</a></li>
+				<li><a href="ai.html">AI にパーツを頼む</a></li>
+				<li><a href="commands.html" aria-current="page">AI 向けのコマンド</a></li>
+				<li><a href="export.html">ゲームやマップで使う</a></li>
+				<li><a href="samples.html">見本</a></li>
+				<li><a href="trouble.html">困ったとき</a></li>
+				<li><a href="../ReleaseNote/index.html">リリースノート</a></li>
+			</ul>
+		</nav>
+		<main>
+			<h1>AI 向けのコマンド</h1>
+			<p>AI が使うコマンドです。人間が PowerShell から実行することもできます。このページの <code>dmm</code> は、ツールのフォルダにある <code>dmm.bat</code> を指します。</p>
+			<p class="note">コマンドの詳しい仕様は、ツールのフォルダの <code>documents\04-Commands.md</code>、データの形式は <code>documents\03-DataFormat.md</code> にあります。項目の範囲と既定値は <code>dmm capabilities</code>、各コマンドの指定は <code>dmm set --help</code> のように調べられます。</p>
+			<h2 id="rules">共通の決まり</h2>
+			<ul>
+				<li>対象のプロジェクトは、コマンドの名前より前の <code>--root &lt;フォルダ&gt;</code> で指定します。省くと、環境変数 <code>DMM_ROOT</code>、なければ見本の <code>Samples\DungeonModel</code> が対象です。画面で開いているものには連動しません。</li>
+				<li>人間が画面で開いているプロジェクトとパーツセットは、<code>dmm current</code> で調べます。指定がない依頼では、これを対象にし、始める前に人間に伝えます。</li>
+				<li>対象は <code>セット名/種類/ID</code> と書きます。種類は <code>styles</code>（画風）、<code>textures</code>、<code>parts</code>、<code>animations</code>、<code>particles</code> です。例: <code>stone_ruins/parts/wall_arch</code>。セット自体は、セット名だけで表します。</li>
+				<li><code>--json</code> を付けると、結果を 1 つの JSON で返します。変更するコマンドに <code>--dry-run</code> を付けると、保存せずに、変わる内容だけを返します。</li>
+				<li>終了コードは、0 が成功、1 が失敗、2 が引数の誤り、3 が検証の不合格、4 が作業状態による拒否（人間による強制解除、作業の開始を断られた、答えがない）です。4 が返ったら、続けてよいかを人間に確かめ、<code>work begin</code> からやり直します。</li>
+				<li>画像を作るコマンドは、保存した場所を返します。AI は画像を自分で見て、直してから作業を終えます。</li>
+				<li><code>assets</code> の中のファイルは直接編集せず、コマンドで変更します。</li>
+				<li>書き出しは、人間が確認した後に行います。</li>
+			</ul>
+			<h2 id="steps">作業の手順</h2>
+			<p>ツールのフォルダで上から実行すると、見本のレンガの壁を元に、苔の少ない壁を作れます。</p>
+			<p><strong>1. プロジェクトのフォルダを用意し、作業の開始を知らせて、パーツセットを作る。</strong></p>
+			<pre><code>mkdir ..\MyModels
+.\dmm.bat --root ..\MyModels work begin "地下室の壁を作成中"
+.\dmm.bat --root ..\MyModels new cellar
+.\dmm.bat --root ..\MyModels set cellar "name=地下室" "memo=苔の少ないレンガの地下室"</code></pre>
+			<p><strong>2. 元にするパーツを取り込む。</strong> 使っているテクスチャと画風も、一緒に複製されます。</p>
+			<pre><code>.\dmm.bat --root ..\MyModels import Samples\DungeonModel\assets\stone_ruins\parts\wall_brick.part.json --set cellar
+.\dmm.bat --root ..\MyModels list cellar</code></pre>
+			<p><strong>3. 苔を減らし、名前を付けて、テクスチャを作り直す。</strong></p>
+			<pre><code>.\dmm.bat --root ..\MyModels set cellar/styles/brick_moss moss.amount=0.1
+.\dmm.bat --root ..\MyModels set cellar/parts/wall_brick "name=地下室の壁" "memo=苔の少ないレンガの壁"
+.\dmm.bat --root ..\MyModels generate cellar</code></pre>
+			<p><strong>4. 画像を見て確かめ、検査する。</strong> 気になる点があれば、3 へ戻ります。</p>
+			<pre><code>.\dmm.bat --root ..\MyModels render texture cellar/textures/wall_brick --tile 2x2
+.\dmm.bat --root ..\MyModels render part cellar/parts/wall_brick --angles 4
+.\dmm.bat --root ..\MyModels validate cellar</code></pre>
+			<p><strong>5. 作業を終え、人間が確認した後に書き出す。</strong> 書き出しも作業として記録されるため、終わったら <code>work end</code> を実行します。</p>
+			<pre><code>.\dmm.bat --root ..\MyModels work end
+.\dmm.bat --root ..\MyModels export cellar
+.\dmm.bat --root ..\MyModels work end</code></pre>
+			<h2 id="look">調べる、確認する</h2>
+			<div class="table">
+				<table>
+					<thead>
+						<tr><th>コマンド</th><th>内容</th></tr>
+					</thead>
+					<tbody>
+						<tr><td><code>capabilities [種類]</code></td><td>使えるコマンド、パーツの生成方法、項目の範囲と既定値</td></tr>
+						<tr><td><code>current</code>、<code>view</code></td><td>人間が画面で開いているもの、見ているパーツと視点</td></tr>
+						<tr><td><code>project [--name 名前] [--memo 説明]</code></td><td>プロジェクトの名前、説明、保存した日時。付けた値に変える</td></tr>
+						<tr><td><code>list [セット]</code>、<code>show &lt;対象&gt;</code></td><td>アセットの一覧と、1 つの内容</td></tr>
+						<tr><td><code>validate [対象]</code></td><td>形式、参照、寸法、継ぎ目などの検査</td></tr>
+						<tr><td><code>render texture &lt;対象&gt;</code></td><td>テクスチャの画像。<code>--tile 2x2</code> で継ぎ目を確かめる</td></tr>
+						<tr><td><code>render part &lt;対象&gt;</code></td><td>パーツの画像。<code>--angles 4</code> で複数の方向から、<code>--animation</code> と <code>--time</code> で動きの途中を見る</td></tr>
+						<tr><td><code>render particle &lt;対象&gt;</code></td><td>炎や煙の画像。<code>--frames 8</code> で時刻を変えて並べる</td></tr>
+						<tr><td><code>render dungeon</code></td><td>迷宮の画像。<code>--view current</code> で人間と同じ視点、<code>--map all</code> ですべてのフロア、<code>--place parts/torch</code> で試し置き</td></tr>
+						<tr><td><code>texture read &lt;対象&gt; --rect x,y,w,h</code></td><td>画素の値と、目盛りの付いた拡大画像</td></tr>
+						<tr><td><code>environment list &lt;セット&gt;</code></td><td>環境の一覧</td></tr>
+						<tr><td><code>history [対象]</code>、<code>diff &lt;対象&gt;</code></td><td>変更の履歴と、変更前との差</td></tr>
+					</tbody>
+				</table>
+			</div>
+			<h2 id="change">変更する</h2>
+			<div class="table">
+				<table>
+					<thead>
+						<tr><th>コマンド</th><th>内容</th></tr>
+					</thead>
+					<tbody>
+						<tr><td><code>new &lt;対象&gt; [--from 対象]</code></td><td>新しく作る、または複製する。<code>new &lt;セット名&gt;</code> でパーツセットを作る</td></tr>
+						<tr><td><code>set &lt;対象&gt; &lt;項目&gt;=&lt;値&gt; …</code></td><td>項目を変える。<code>--unset &lt;項目&gt;</code> で既定値に戻す</td></tr>
+						<tr><td><code>apply &lt;対象&gt; --file 変更.json</code></td><td>複数の項目をまとめて変える</td></tr>
+						<tr><td><code>import &lt;ファイル&gt;… --set &lt;セット&gt;</code></td><td>ほかの場所のパーツなどを、使っているものごと複製して加える</td></tr>
+						<tr><td><code>exclude &lt;対象&gt;</code>、<code>include &lt;対象&gt;</code></td><td>ファイルを残したまま、セットから外す、戻す</td></tr>
+						<tr><td><code>rename</code>、<code>delete</code></td><td>ID の変更、削除。ほかで使っていれば止まる</td></tr>
+						<tr><td><code>generate [対象]</code></td><td>テクスチャの画像を作る。変更の影響を受けるものだけを作り直す</td></tr>
+						<tr><td><code>texture set-pixels</code>、<code>texture copy-rect</code>、<code>texture undo</code></td><td>ドット単位の手直しと、その取り消し</td></tr>
+						<tr><td><code>texture import &lt;対象&gt; --file 画像</code></td><td>画像ファイルをテクスチャとして取り込む</td></tr>
+						<tr><td><code>environment add</code>、<code>set</code>、<code>move</code>、<code>remove</code></td><td>環境を加える、変える、並べ替える、消す</td></tr>
+						<tr><td><code>restore &lt;履歴番号&gt; [対象]</code></td><td>その変更を行う前の状態に戻す</td></tr>
+						<tr><td><code>export &lt;セット&gt; [--to フォルダ]</code></td><td>検査して <code>output</code> に書き出す。<code>--to</code> を付けると、FBX にして利用先へ複製する</td></tr>
+						<tr><td><code>unity &lt;セット&gt; --to &lt;フォルダ&gt;</code></td><td>Unity 用のツールとシェーダーを利用先に置く</td></tr>
+					</tbody>
+				</table>
+			</div>
+			<h2 id="work">作業の状態</h2>
+			<p><code>work begin "&lt;内容&gt;"</code> で画面に「作業中」と表示し、<code>work note "&lt;内容&gt;"</code> で内容を変え、<code>work end</code> で終えます。<code>work begin</code> を省いても、最初の変更で自動的に始まりますが、<strong>最後に <code>work end</code> を実行するまで、人間は画面を操作できません</strong>。</p>
+		</main>
+	</div>
+</body>
+</html>
