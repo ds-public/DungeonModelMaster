@@ -271,6 +271,32 @@ def export(store, set_name, names=None, dry_run=False):
 	return value, sorted(p.relative_to(store.root).as_posix() for p, v in changes.items() if v is not None), gone, out
 
 
+def renew(store, set_name, targets):
+	"""変えたものに関わるパーツとパーティクルのうち、書き出し済みのものだけを、書き出し直す。書き出していなければ、何もしない。"""
+	old = read_list(store.root / "output" / set_name, set_name)
+	if old is None:
+		return
+	listed = {key: [i["id"] for i in old[key] if store.exists(Target(set_name, key, i["id"]))] for key in ("parts", "particles")}
+	names = set()
+	for target in targets:
+		if not store.exists(target):
+			continue
+		if target.kind == "animations":
+			names.add(store.load(target)["target"])
+		elif target.kind == "textures":
+			for name in listed["parts"]:
+				part = Target(set_name, "parts", name)
+				value = part.format.fill(store.load(part))
+				if target.name in value["materials"].values() or target.name in parts.switched(store, part, value):
+					names.add(name)
+			names |= {n for n in listed["particles"] if target.name in effects.textures(effects.load(store, Target(set_name, "particles", n)))}
+		else:
+			names.add(target.name)
+	names &= {*listed["parts"], *listed["particles"]}
+	if names:
+		export(store, set_name, sorted(names))
+
+
 def relabel(store, set_name):
 	"""書き出し済みの一覧の、表示用の名前とメモだけを、今の内容に揃える。変えたら True。モデルや画像は作り直さない。"""
 	path = store.root / "output" / set_name / LIST

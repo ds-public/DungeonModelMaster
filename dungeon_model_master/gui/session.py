@@ -11,7 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import backup, changes, compare, opened, preview, work
-from ..assets import formats, history, jsonio, lock
+from ..assets import formats, history, jsonio, links, lock
 from ..assets.places import STATE
 from ..assets.editing import Editor
 from ..assets.store import Target, check, parse_target, upgrade
@@ -54,7 +54,8 @@ class Session(QObject):
 	workChanged = Signal(dict)
 	asked = Signal()				# AI が作業を始めようとして、答えを待っている
 	saved = Signal()				# 未保存の変更の有無が変わった
-	relabeled = Signal(str)			# 名前かメモを変えた対象
+	relabeled = Signal(str)			# 名前、メモ、プロパティのどれかを変えた対象
+	amended = Signal(str)			# 表示を描き直す必要のある、プロパティを変えた対象
 	comparisonChanged = Signal()
 	busyChanged = Signal(str)		# 空文字は待機の終わり
 	failed = Signal(str)
@@ -75,6 +76,7 @@ class Session(QObject):
 		self.work = work.read(store)
 		self.signature, self.retry = self._sign(), 0
 		self.seen = self._load_seen()
+		self.edited = set()		# 確認済みで、画面でプロパティを変えて、まだ保存していないもの
 		self.saver = QTimer(self, singleShot=True, interval=SAVE_DELAY, timeout=self.remember)
 		self.poller = QTimer(self, interval=POLL, timeout=self.poll)
 		self.guarder, self.minutes = QTimer(self, interval=BACKUP * 60000, timeout=self.backup), BACKUP
@@ -175,6 +177,30 @@ class Session(QObject):
 			self.reloaded.emit()
 		else:
 			self.relabeled.emit(str(target))
+		self.saved.emit()
+		return True
+
+	def amend(self, target, value, quiet=False):
+		"""プロパティを変える。quiet は、モデルや光の見え方が変わらない変更。変えられたら True。"""
+		if self.busy:
+			return False
+		try:
+			if value == self.store.read(target):
+				return True
+			found = links.check(self.store, target, value)
+			if found:
+				raise ToolError("reference_invalid", found[0]["message"], str(target), found)
+			known = not self.unseen(target)
+		except (ToolError, OSError, LookupError) as e:
+			self.failed.emit(getattr(e, "message", None) or str(e))
+			return False
+		if not self._edit(target, value, changes.PROPERTY):
+			return False
+		if known:
+			self.edited.add(str(target))
+		self.relabeled.emit(str(target))
+		if not quiet:
+			self.amended.emit(str(target))
 		self.saved.emit()
 		return True
 
@@ -310,7 +336,7 @@ class Session(QObject):
 			return False
 		self._clean(True)
 		if failed:
-			self.failed.emit(f"保存しましたが、書き出し済みの一覧（output/{'、'.join(failed)}/parts.json）の名前とメモを更新できません。書き出し直してください")
+			self.failed.emit(f"保存しましたが、書き出し済みの一覧（output/{'、'.join(failed)}/parts.json）を更新できません。書き出し直してください")
 		return True
 
 	def discard(self):
@@ -320,6 +346,10 @@ class Session(QObject):
 	def _clean(self, always=False):
 		changed = self.dirty
 		self._drop_draft()
+		if always and self.edited:
+			self.seen.update({n: self.digest(parse_target(n)) for n in self.edited})
+			self._save_seen()
+		self.edited = set()
 		self.base = {}
 		self._drop_backup(always)
 		if changed:
@@ -528,7 +558,7 @@ class Session(QObject):
 			self.failed.emit(e.message)
 
 	def unseen(self, target):
-		return self.seen.get(str(target)) != self.digest(target)
+		return str(target) not in self.edited and self.seen.get(str(target)) != self.digest(target)
 
 	def see(self, names):
 		"""渡したものを、確認済みとして記録する。"""

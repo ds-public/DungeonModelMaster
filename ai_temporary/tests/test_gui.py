@@ -600,10 +600,10 @@ def test_settings_only_beside_preview(gui):
 	width = gui.settings.width()
 	assert gui.settings.isVisible() and width > 100
 	gui.tabs.setCurrentIndex(0)
-	assert not gui.settings.isVisible() and not gui.settings_box.isEnabled()
+	assert not gui.settings.isVisible() and gui.properties.isVisible() and gui.properties.width() == width
 	gui.tabs.setCurrentIndex(1)
 	QTest.qWait(20)
-	assert gui.settings.isVisible() and gui.settings.width() == width and gui.settings_box.isEnabled()
+	assert gui.settings.isVisible() and gui.settings.width() == width and not gui.properties.isVisible()
 	gui.settings_box.click()
 	assert not gui.settings.isVisible()
 	for index in (0, 1):

@@ -481,7 +481,7 @@ class PartCanvas(Canvas):
 	def __init__(self, session, renderer):
 		super().__init__(session, renderer)
 		self.models = {}
-		self.options = {"normal": True, "wire": False, "grid": True, "sharp": False, "exported": False}
+		self.options = {"normal": True, "wire": False, "grid": True, "sharp": False, "exported": False, "mounts": True}
 		self.animation, self.time = None, 0.0
 		self.behavior, self.background = None, "dark"
 		self.target = None
@@ -535,6 +535,36 @@ class PartCanvas(Canvas):
 			model.behavior = self.behavior if self.behavior in names else names[0]
 			return model.draw(self.yaw, self.pitch, self.zoom, self.shift, sharp=o["sharp"], grid=o["grid"], time=self.time, background=BACKGROUNDS[self.background])
 		return model.draw(self.yaw, self.pitch, self.zoom, self.shift, o["normal"], o["sharp"], o["wire"], o["grid"], change, self.time)
+
+	def overlay(self, painter):
+		"""パーツの取り付け位置を、印と名前で示す。"""
+		if not self.options["mounts"] or self.animation or self.target is None or self.target.kind != "parts":
+			return
+		w, h = self.pane()
+		for i, (store, picture) in enumerate(zip(self.session.stores(), self.pictures)):
+			model = self.models.get(str(store.root))
+			if not isinstance(picture, QImage) or model is None or model.camera is None or not store.exists(self.target):
+				continue
+			matrix = model.camera.matrix(w / h)
+			for mount in store.load(self.target).get("mounts", []):
+				x, y, _, depth = matrix @ np.array([*mount.get("position", [0, 0, 0]), 1.0])
+				if depth > 0:
+					at = QPointF(i * (w + GAP) + (x / depth + 1) / 2 * w, (1 - y / depth) / 2 * h)
+					self._pin(painter, at, mount.get("name") or mount["id"])
+
+	def _pin(self, painter, at, text):
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+		painter.setBrush(Qt.BrushStyle.NoBrush)
+		for width, color in ((4, QColor(0, 0, 0, 180)), (2, QColor(255, 210, 80))):
+			painter.setPen(QPen(color, width))
+			painter.drawEllipse(at, 6, 6)
+			painter.drawLine(at - QPointF(10, 0), at + QPointF(10, 0))
+			painter.drawLine(at - QPointF(0, 10), at + QPointF(0, 10))
+		box = QRectF(painter.fontMetrics().boundingRect(text)).adjusted(-5, -3, 5, 3)
+		box.moveTopLeft(at + QPointF(12, 6))
+		painter.fillRect(box, QColor(0, 0, 0, 170))
+		painter.setPen(QColor(255, 225, 140))
+		painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
 	def describe(self):
 		model = next(reversed(self.models.values()), None)

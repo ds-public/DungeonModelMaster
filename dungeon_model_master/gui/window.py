@@ -17,7 +17,8 @@ from ..shape.parts import lively
 from . import placement, sets, start, theme, tips
 from .canvas import DungeonCanvas, PartCanvas, TextureCanvas
 from .controls import ControlDialog
-from .panels import AssetList, HistoryDialog, LabelBar, LightPanel, MapPanel, PreviewDialog, TIMES, scroll
+from .panels import AssetList, HistoryDialog, LightPanel, MapPanel, PreviewDialog, TIMES, scroll
+from .properties import PropertyPanel
 from .qt_dialogs import FileDialog
 from .session import BACKUPS
 from .stage import Flow, Stage
@@ -141,14 +142,15 @@ class AssetView(QWidget):
 		self.stack.addWidget(self.part)
 		self.stack.addWidget(self.texture)
 		self.part_bar, self.texture_bar, self.play_bar, self.particle_bar = QWidget(), QWidget(), QWidget(), QWidget()
-		self.labels, self.solid = LabelBar(session), []
+		self.solid = []
 		line = self._line(self.part_bar)
-		for key, text in (("normal", "法線マップ"), ("grid", "格子"), ("wire", "線画"), ("sharp", "くっきり"), ("exported", "書き出したモデルを表示")):
+		for key, text in (("normal", "法線マップ"), ("grid", "格子"), ("wire", "線画"), ("sharp", "くっきり"), ("exported", "書き出したモデルを表示"), ("mounts", "取り付け位置")):
 			box = QCheckBox(text, checked=self.part.options[key])
 			box.toggled.connect(lambda v, key=key: self.part.option(key, v))
 			line.addWidget(box)
 			if key in ("normal", "wire", "exported"):
 				self.solid.append(box)
+		self.pins = box
 		self.flow = QCheckBox("動かす", checked=True)
 		line.addWidget(self.flow)
 		line.addWidget(QPushButton("向きを戻す", clicked=self.part.reset))
@@ -191,7 +193,7 @@ class AssetView(QWidget):
 		box = QVBoxLayout(self)
 		box.setContentsMargins(0, 0, 0, 0)
 		box.setSpacing(0)
-		for w in (self.labels, self.part_bar, self.texture_bar, self.particle_bar):
+		for w in (self.part_bar, self.texture_bar, self.particle_bar):
 			box.addWidget(w)
 		box.addWidget(self.stack, 1)
 		box.addWidget(self.play_bar)
@@ -200,6 +202,8 @@ class AssetView(QWidget):
 		session.selected.connect(lambda _: self.load())
 		session.reloaded.connect(self.load)
 		session.comparisonChanged.connect(self.load)
+		session.amended.connect(lambda _: self.load())
+		session.relabeled.connect(lambda _: self._pins())
 		self.load()
 
 	def _line(self, widget):
@@ -217,6 +221,7 @@ class AssetView(QWidget):
 		self.particle_bar.setVisible(kind == "particles")
 		for box in self.solid:
 			box.setVisible(kind != "particles")
+		self._pins()
 		self.last = None
 		moving = kind == "particles" or kind == "parts" and target is not None and self._lively(target)
 		self.flow.setVisible(moving)
@@ -224,7 +229,6 @@ class AssetView(QWidget):
 		self.play.setChecked(False)
 		self.stack.setCurrentWidget(self.texture if kind == "textures" else self.part)
 		try:
-			self.labels.load(target)
 			if kind == "textures":
 				self.texture.show_target(target)
 				names = self.texture.variants()
@@ -256,6 +260,16 @@ class AssetView(QWidget):
 				self.part.show_target(target)
 		except ToolError as e:
 			self.session.failed.emit(e.message)
+
+	def _pins(self):
+		"""取り付け位置のあるパーツを選んでいる間だけ、印の切り替えを出す。"""
+		target = self.session.target()
+		stores = self.session.stores() if target and target.kind == "parts" else ()
+		try:
+			self.pins.setVisible(any(s.exists(target) and s.load(target).get("mounts") for s in stores))
+		except ToolError:
+			self.pins.hide()
+		self.part.update()
 
 	def _lively(self, target):
 		"""比べている時点のどれかで、何も指定しなくても動くパーツか。"""
@@ -324,6 +338,10 @@ class MainWindow(QMainWindow):
 		self.settings = QTabWidget()
 		for w, text in ((scroll(self.maps), "外観設定"), (scroll(self.lights), "環境設定")):
 			self.settings.addTab(w, text)
+		# 「アセット」ではプロパティ、「プレビュー」では設定を、同じ幅で出す
+		self.properties, self.side = PropertyPanel(session), QStackedWidget()
+		for w in (self.properties, self.settings):
+			self.side.addWidget(w)
 		self.banner = QWidget()
 		self.banner.setStyleSheet("background: #2C4C70; color: white;")
 		self.banner_text = QLabel("")
@@ -338,7 +356,7 @@ class MainWindow(QMainWindow):
 		box.addWidget(self.banner)
 		box.addWidget(self.tabs, 1)
 		self.split = QSplitter()
-		for w in (self.assets, center, self.settings):
+		for w in (self.assets, center, self.side):
 			self.split.addWidget(w)
 		self.split.setStretchFactor(1, 1)
 		self.split.setSizes([270, 1000, 330])
@@ -365,6 +383,7 @@ class MainWindow(QMainWindow):
 			canvas.status.connect(lambda text, canvas=canvas: self._status(canvas, text))
 		session.viewChanged.connect(self._changed)
 		session.reloaded.connect(self.dungeon.reload)
+		session.amended.connect(lambda _: self.dungeon.reload())
 		session.comparisonChanged.connect(self._comparison)
 		session.workChanged.connect(lambda _: self._cover())
 		session.asked.connect(self._asked)
@@ -399,7 +418,7 @@ class MainWindow(QMainWindow):
 				self.next_root = None
 
 	def _drop(self):
-		self.asset.labels.commit()
+		self.properties.commit()
 		if self._choose("未保存の変更", "保存していない変更を破棄しますか？", "最後に保存した内容に戻します。", "破棄") == 0:
 			self.session.discard()
 
@@ -558,7 +577,7 @@ class MainWindow(QMainWindow):
 		line.setContentsMargins(0, 0, 6, 0)
 		# 押しても、迷宮のキー操作の入力先を変えない
 		line.addWidget(QPushButton("履歴", clicked=self.records.open_beside, focusPolicy=Qt.FocusPolicy.NoFocus))
-		self.list_box, self.settings_box = QCheckBox("一覧", checked=True), QCheckBox("設定", checked=True)
+		self.list_box, self.settings_box = QCheckBox("一覧", checked=True), QCheckBox("右側", checked=True)
 		self.list_box.toggled.connect(self.assets.setVisible)
 		self.settings_box.toggled.connect(self._show_settings)
 		for box in (self.list_box, self.settings_box):
@@ -566,10 +585,9 @@ class MainWindow(QMainWindow):
 		return corner
 
 	def _show_settings(self, _=None):
-		"""右の領域はプレビューの設定なので、プレビュー表示のときだけ出す。"""
-		preview = self.tabs.currentIndex() == 1
-		self.settings_box.setEnabled(preview)
-		self.settings.setVisible(preview and self.settings_box.isChecked())
+		"""右の領域に、アセット表示ではプロパティ、プレビュー表示では設定を出す。"""
+		self.side.setCurrentIndex(self.tabs.currentIndex())
+		self.side.setVisible(self.settings_box.isChecked())
 
 	def _tab(self, index):
 		self.session.set("display", "asset" if index == 0 else "dungeon")
@@ -583,7 +601,7 @@ class MainWindow(QMainWindow):
 
 	def _try(self, title, run, *given):
 		"""パーツセットの操作を行う。できなければ、理由を画面の中央に示す。"""
-		self.asset.labels.commit()
+		self.properties.commit()
 		try:
 			run(*given)
 		except (ToolError, OSError) as e:
@@ -680,7 +698,7 @@ class MainWindow(QMainWindow):
 	def _asked(self):
 		"""AI が作業を始めようとしている。未保存の変更があれば、扱いを尋ねる。"""
 		session = self.session
-		self.asset.labels.commit()
+		self.properties.commit()
 		if not session.dirty:
 			# 開いているメニューと確認画面は、作業中の表示を出すときに閉じる
 			session.answer(True)
@@ -718,7 +736,7 @@ class MainWindow(QMainWindow):
 	def save(self):
 		"""保存する。外でも変わっていれば、どちらを残すかを尋ねる。保存できたら True。"""
 		session = self.session
-		self.asset.labels.commit()
+		self.properties.commit()
 		if not session.dirty:
 			return True
 		if session.save():
@@ -749,7 +767,7 @@ class MainWindow(QMainWindow):
 
 	def settle(self):
 		"""未保存の変更があれば、保存、破棄、キャンセルを尋ねる。続けてよければ True。"""
-		self.asset.labels.commit()
+		self.properties.commit()
 		if not self.session.dirty:
 			return True
 		choice = self._choose("未保存の変更", "変更があります。保存しますか？", "破棄すると、最後に保存した後の変更は失われます。", "保存", "破棄")

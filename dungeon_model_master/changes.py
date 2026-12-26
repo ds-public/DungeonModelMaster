@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 
 from . import export, work
-from .assets import about, history, jsonio, lock
+from .assets import about, formats, history, jsonio, lock
 from .assets.places import STATE
 from .assets.store import Store, Target
 from .errors import ToolError
@@ -13,6 +13,7 @@ from .texture import images
 
 
 RELIST = "パーツセットに含めるものの変更"
+PROPERTY = "プロパティの変更"
 RELABEL = "名前とメモの変更"		# GUI で名前とメモだけを変えたときの説明
 
 
@@ -74,7 +75,7 @@ def draft(store, files, folder, fresh=True):
 def save_by_human(store, pending, base, text, force=False):
 	"""GUI の未保存の変更を書き、履歴に残す。base は、変更を始めたときの内容。外でも変わっていれば、force でない限り書かない。
 
-	書き出し済みの一覧の名前とメモも揃え、マップエディタにすぐ伝わるようにする。揃えられなかったセットを返す。
+	書き出し済みの一覧の名前とメモも揃え、マップエディタにすぐ伝わるようにする。プロパティを変えたものは、書き出し直す。揃えられなかったセットを返す。
 	"""
 	with lock.exclusive(store.root, 3):
 		if work.read(store)["state"] == "active":
@@ -95,6 +96,10 @@ def save_by_human(store, pending, base, text, force=False):
 		for name in sets:
 			try:
 				if store.exists(Target(name)):
+					if PROPERTY in text:
+						# パスは {セット}/{種類}/{名前}.… の形
+						touched = [p.split("/") for p in pending if p.split("/")[0] == name and p.count("/") == 2]
+						export.renew(store, name, [Target(name, kind, file.split(".")[0]) for _, kind, file in touched if kind in formats.KINDS])
 					export.relabel(store, name)
 			except ToolError:
 				failed.append(name)

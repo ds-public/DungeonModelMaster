@@ -127,7 +127,7 @@ def test_mounts(dmm, ready, root):  # noqa: F811
 def test_edit_on_screen(gui, ready, root, snapshot):  # noqa: F811
 	ready("export", S)
 	ready("work", "end")
-	s, bar, saved = gui.session, gui.asset.labels, snapshot()
+	s, bar, saved = gui.session, gui.properties.labels, snapshot()
 	s.poll()
 	s.select(f"{S}/animations/door_open")
 	assert bar.isHidden()
@@ -161,7 +161,7 @@ def test_edit_on_screen(gui, ready, root, snapshot):  # noqa: F811
 @screen
 def test_moves_and_discards(gui, ready, snapshot, monkeypatch):  # noqa: F811
 	ready("work", "end")
-	s, bar, saved = gui.session, gui.asset.labels, snapshot()
+	s, bar, saved = gui.session, gui.properties.labels, snapshot()
 	s.select(BARREL)
 	bar.memo.setPlainText("樽のメモ")
 	# 打った直後に別のパーツを選んでも、元のパーツに付く

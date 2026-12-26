@@ -196,12 +196,14 @@ class AssetList(QWidget):
 		self.see.setVisible(any(item.data(UNSEEN) and not item.isHidden() for item in self._each()))
 
 	def _relabel(self, name):
-		"""名前かメモを変えた項目だけを直す。並べ直すと、押そうとしている項目がずれるため。"""
+		"""名前、メモ、説明などを変えた項目だけを直す。並べ直すと、押そうとしている項目がずれるため。"""
 		target = parse_target(name)
 		value = self.session.store.load(target)
 		for item in self._each():
 			if item.data(Qt.ItemDataRole.UserRole) == name:
 				item.setData(LABELS, _labels(target, value))
+				item.setData(Qt.ItemDataRole.UserRole + 1, value.get("description", ""))
+				item.setToolTip(value.get("description", ""))
 				self._label(item)
 		self.filter()
 
@@ -262,21 +264,16 @@ class LabelBar(QWidget):
 		self.session, self.target, self.typed = session, None, False
 		self.name = QLineEdit(maxLength=formats.NAME_LIMIT)
 		self.memo = QPlainTextEdit(tabChangesFocus=True, placeholderText="マップエディタの一覧で、名前にマウスを重ねたときに出る文")
-		self.memo.setFixedHeight(self.memo.fontMetrics().lineSpacing() * 2 + 14)
+		self.memo.setFixedHeight(self.memo.fontMetrics().lineSpacing() * 3 + 14)
 		self.timer = QTimer(self, singleShot=True, interval=500, timeout=self.commit)
 		self.name.textEdited.connect(self._type)
 		self.name.editingFinished.connect(self.commit)
 		self.memo.textChanged.connect(self._type)
 		self.memo.installEventFilter(self)
-		line = QHBoxLayout(self)
-		line.setContentsMargins(8, 5, 8, 5)
-		line.setSpacing(12)
-		top = Qt.AlignmentFlag.AlignTop
-		for text, w, stretch in (("名前", self.name, 1), ("メモ", self.memo, 2)):
-			label = QLabel(text)
-			label.setFixedHeight(self.name.sizeHint().height())
-			line.addWidget(label, 0, top)
-			line.addWidget(w, stretch, top)
+		rows = QFormLayout(self)
+		rows.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+		rows.addRow("名前", self.name)
+		rows.addRow("メモ", self.memo)
 		tips.describe(self, fields=tips.LABELS)
 
 	def _type(self):

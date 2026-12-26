@@ -101,6 +101,7 @@ class Model:
 		"""
 		self.renderer, self.pieces, self.pictures, self.lights, self.slots = renderer, pieces, pictures, lights, slots or {}
 		self.flows = flows or [{}] * len(pieces)
+		self.camera = None		# 最後に描いたときのもの
 		self.uploaded = [(renderer.plant if boards.special(i) else renderer.upload)(m) for i, m in pieces]
 		self.textures = {}
 		points = np.concatenate([boards.reach(m.position, t, i) for (i, m), t in zip(pieces, self.matrices())] + [np.reshape(extra, (-1, 3))])
@@ -167,7 +168,7 @@ class Model:
 		# 横長の画面では高さに、縦長の画面では幅に収める
 		narrow = min(1.0, self.renderer.size[0] / self.renderer.size[1])
 		distance = self.radius / np.sin(np.arctan(np.tan(np.radians(17.5)) * narrow)) / zoom
-		camera = Camera(center - look * distance, look, 35.0)
+		camera = self.camera = Camera(center - look * distance, look, 35.0)
 		lamp = self.center - look * self.radius * 1.6 + right * self.radius * 1.1 + up * self.radius * 1.3
 		light = Lighting(lamp, (2.2, 2.0, 1.65), self.radius * 2.4, look, ambient_up=(0.36, 0.40, 0.46), ambient_down=(0.26, 0.26, 0.24))
 		textures = self._textures(sharp)
