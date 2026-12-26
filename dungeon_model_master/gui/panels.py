@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from .. import preview
 from ..assets import formats
-from ..assets.store import parse_target
+from ..assets.store import Target, parse_target
 from ..errors import ToolError
 from . import theme, tips
 from .canvas import thumbnail
@@ -33,12 +33,26 @@ def _labels(target, value):
 
 class AssetList(QWidget):
 	use = Signal(str)
+	exclude = Signal(str)
+	add = Signal()
+	add_set = Signal()
+	edit_set = Signal()
+	delete_set = Signal()
 
 	def __init__(self, session, renderer):
 		super().__init__()
 		self.session, self.renderer = session, renderer
 		self.sets = QComboBox()
-		self.sets.textActivated.connect(session.choose_set)
+		self.sets.activated.connect(lambda i: session.choose_set(self.sets.itemData(i)))
+		self.more = QPushButton("⋯")
+		self.more.setFixedWidth(34)
+		self.more.clicked.connect(self._set_menu)
+		top = QHBoxLayout()
+		top.addWidget(self.sets, 1)
+		top.addWidget(self.more)
+		self.guide = QLabel(wordWrap=True)
+		theme.paint(self.guide, "color: {weak};")
+		self.join = QPushButton("パーツを追加…", clicked=lambda: self.add.emit())
 		self.kind = QComboBox()
 		self.kind.addItem("すべて", "")
 		for key, text in KIND_NAMES.items():
@@ -54,9 +68,11 @@ class AssetList(QWidget):
 		self.see = QPushButton("「更新」の印をすべて消す", clicked=self._see)
 		box = QVBoxLayout(self)
 		box.setContentsMargins(6, 6, 6, 6)
-		for w in (self.sets, self.kind, self.search, self.items, self.see):
+		box.addLayout(top)
+		for w in (self.guide, self.kind, self.search, self.items, self.see, self.join):
 			box.addWidget(w)
 		tips.describe(self, tips.SEE, fields=tips.ASSETS)
+		tips.watch(self.sets.view())
 		tips.put(self.search.findChild(QToolButton), tips.CLEAR)
 		# 縮小画像は、操作を止めないよう 1 つずつ作る
 		self.waiting, self.icons = [], {}
@@ -68,9 +84,7 @@ class AssetList(QWidget):
 
 	def reload(self):
 		name, store = self.session.view["set"], self.session.store
-		self.sets.clear()
-		self.sets.addItems(store.sets())
-		self.sets.setCurrentText(name or "")
+		self._list_sets()
 		self.items.blockSignals(True)
 		self.items.clear()
 		self.waiting = []
@@ -96,8 +110,38 @@ class AssetList(QWidget):
 			if str(target) == self.session.view["selected"]:
 				self.items.setCurrentItem(item)
 		self.items.blockSignals(False)
+		self.guide.setText("" if self.items.count() else "このパーツセットは空です。AI にパーツの作成を頼むか、下の「パーツを追加…」で追加してください。空のままでは、書き出せません。" if name else "パーツセットがありません。上の「⋯」から追加するか、AI に作成を頼んでください。")
+		self.guide.setVisible(not self.items.count())
 		self.filter()
 		self.painter.start()
+
+	def _list_sets(self):
+		"""表示用の名前で並べる。名前のないものは識別名で示し、同じ名前が複数あれば識別名を添える。"""
+		store, chosen = self.session.store, self.session.view["set"]
+		found = {}
+		for name in store.sets():
+			try:
+				value = store.read(Target(name))
+				found[name] = [str(value.get(k) or "") for k in formats.LABELS]
+			except (ToolError, OSError, AttributeError):
+				found[name] = ["", "読み込めません"]
+		titles = [title or name for name, (title, _) in found.items()]
+		self.sets.clear()
+		for (name, (_, memo)), title in zip(found.items(), titles):
+			self.sets.addItem(title if titles.count(title) == 1 else f"{title}（{name}）", name)
+			self.sets.setItemData(self.sets.count() - 1, f"id: {name}" + (f"\n{memo}" if memo else ""), Qt.ItemDataRole.ToolTipRole)
+		self.sets.setCurrentIndex(self.sets.findData(chosen))
+		self.sets.setEnabled(bool(found))
+		self.sets.setToolTip(tips.ASSETS["sets"] + (f"\n{self.sets.currentData(Qt.ItemDataRole.ToolTipRole)}" if chosen in found else ""))
+		self.join.setEnabled(chosen in found)
+
+	def _set_menu(self):
+		menu = QMenu(self)
+		menu.addAction("パーツセットを追加…", self.add_set.emit)
+		for text, signal in (("名前とメモを変更…", self.edit_set), ("パーツセットを削除…", self.delete_set)):
+			menu.addAction(text, signal.emit).setEnabled(self.session.view["set"] is not None)
+		tips.describe_menu(menu, tips.SET_MENU)
+		menu.popup(self.more.mapToGlobal(self.more.rect().bottomLeft()))
 
 	def _label(self, item):
 		target = parse_target(item.data(Qt.ItemDataRole.UserRole))
@@ -165,9 +209,14 @@ class AssetList(QWidget):
 
 	def _menu(self, at):
 		item = self.items.itemAt(at)
-		if item and item.data(Qt.ItemDataRole.UserRole + 3) in SLOT_OF:
+		if item:
+			# 選んでいる間に一覧が作り直されても使えるよう、先に取り出す
+			name, kind = item.data(Qt.ItemDataRole.UserRole), item.data(Qt.ItemDataRole.UserRole + 3)
 			menu = QMenu(self)
-			menu.addAction("迷宮で使う", lambda: self.use.emit(item.data(Qt.ItemDataRole.UserRole)))
+			if kind in SLOT_OF:
+				menu.addAction("迷宮で使う", lambda: self.use.emit(name))
+				menu.addSeparator()
+			menu.addAction("パーツセットから除外", lambda: self.exclude.emit(name))
 			tips.describe_menu(menu, tips.ASSET_MENU)
 			menu.popup(self.items.viewport().mapToGlobal(at))
 

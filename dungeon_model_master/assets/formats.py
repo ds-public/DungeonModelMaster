@@ -24,13 +24,13 @@ def record(fields, doc=""):
 	return Record(fields, {}, doc)
 
 
-def asset(type_name, fields, key="name"):
-	"""key は、ファイル名と同じ識別名を書く項目。"""
+def asset(type_name, fields, key="name", described=True):
+	"""key は、ファイル名と同じ識別名を書く項目。described でなければ、description を持たない。"""
 	return Record({
 		"type": Choice([type_name]),
 		"formatVersion": Choice([VERSION]),
 		key: Name(doc="ファイル名と同じ名前"),
-		"description": Text("", "説明。一覧と検索に使う"),
+		**({"description": Text("", "説明。一覧と検索に使う")} if described else {}),
 		**fields,
 	})
 
@@ -55,7 +55,12 @@ DECOR = {"torch": part_ref("object"), "grass": part_ref("object"), "runeFloor": 
 # 灯りと装飾のマップに置くパーティクル
 PARTICLES = {k: Name(OMIT, ref="particles") for k in ("fire", "mist", "dust")}
 
+# set.json の一覧で、セットに含めるかを決める種類。質感（styles）は、使うテクスチャに付いてくるため、一覧に書かない
+LISTED = ("textures", "parts", "animations", "particles")
 SET = asset("dungeonSet", {
+	"name": Text("", "表示用の名前。画面でセットを選ぶ一覧に出す。空なら id を出す", NAME_LIMIT, True),
+	"memo": Text("", "セットの説明。画面で、マウスを重ねたときに出す", MEMO_LIMIT, True),
+	"assets": record({k: Sequence(Name(ref=k), 0, 4096, []) for k in LISTED}, "セットが参照しているもの。ここにないファイルは、フォルダにあっても使わない。dmm の new、delete、rename、import、include、exclude が書き換える。項目ごとなければ、フォルダにあるすべてを使う"),
 	"cell": record({
 		"size": number(5.0, 1, 20, "1 マスの大きさ"),
 		"height": number(5.0, 1, 20, "天井高"),
@@ -75,7 +80,7 @@ SET = asset("dungeonSet", {
 	}, "プレビューの初期割り当て"),
 	"backdrops": Sequence(Name(ref="textures"), 0, 16, [], "屋外の背景に使う絵。パーツで使っていなくても書き出す"),
 	"overlays": Sequence(Name(ref="textures"), 0, 32, [], "葉や雪など、画面の手前に降らせる絵。パーツで使っていなくても書き出す"),
-})
+}, "id", False)
 
 STYLE = asset("dungeonStyle", {
 	"palette": Sequence(Record({"color": Color(), "weight": number(1, 0.01, 100)}), 1, 16, doc="石や板の色と割合"),

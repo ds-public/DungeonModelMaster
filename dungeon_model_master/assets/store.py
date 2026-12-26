@@ -27,8 +27,8 @@ class Target:
 
 	@property
 	def key(self):
-		"""識別名を書く項目。テクスチャ、パーツ、パーティクルの name は、表示用の名前になる。"""
-		return "id" if self.kind in ("textures", "parts", "particles") else "name"
+		"""識別名を書く項目。セット、テクスチャ、パーツ、パーティクルの name は、表示用の名前になる。"""
+		return "id" if self.kind in ("sets", "textures", "parts", "particles") else "name"
 
 	@property
 	def format(self):
@@ -53,6 +53,16 @@ def parse_target(text):
 		raise ToolError("target_invalid", f"種類は {'、'.join(formats.KINDS)} のどれかです", text)
 	check_name(parts[2], text)
 	return Target(*parts)
+
+
+def upgrade(target, value):
+	"""以前の項目名を、今の項目名に直す。セットの説明は、description に書いていた。"""
+	if target.key != "id" or not isinstance(value, dict):
+		return value
+	value = catalog.upgrade(value)
+	if target.kind == "sets" and "description" in value and "memo" not in value:
+		value = {"memo" if k == "description" else k: v for k, v in value.items()}
+	return value
 
 
 class Store:
@@ -101,18 +111,54 @@ class Store:
 			return []
 		return sorted(p.parent.name for p in self.assets.glob("*/set.json") if fields.NAME.fullmatch(p.parent.name))
 
-	def names(self, set_name, kind):
+	def files(self, set_name, kind):
+		"""フォルダにあるすべての名前。セットが参照していないものも含む。"""
 		_, sub, suffix = formats.KINDS[kind]
 		found = (p.name[:-len(suffix)] for p in (self.assets / set_name / sub).glob(f"*{suffix}"))
 		return sorted(n for n in found if fields.NAME.fullmatch(n))
+
+	def listed(self, set_name):
+		"""set.json の、参照しているものの一覧 {種類: 名前}。一覧のない以前のセットと、読めないセットでは None。"""
+		try:
+			value = self.read(Target(set_name))
+		except ToolError:
+			return None
+		found = value.get("assets") if isinstance(value, dict) else None
+		return {k: [n for n in v if isinstance(n, str)] for k in formats.LISTED if isinstance(v := found.get(k, []), list)} if isinstance(found, dict) else None
+
+	def names(self, set_name, kind):
+		"""セットが参照しているものの名前。"""
+		found = self.files(set_name, kind)
+		listed = self.listed(set_name) if kind in formats.LISTED else None
+		return found if listed is None else [n for n in found if n in listed.get(kind, ())]
+
+	def includes(self, target):
+		"""ファイルがあり、セットが参照しているか。"""
+		return self.exists(target) and (target.kind not in formats.LISTED or target.name in self.names(target.set, target.kind))
+
+	def unlisted(self, set_name):
+		"""フォルダにあるが、セットが参照していないもの。"""
+		return [Target(set_name, k, n) for k in formats.LISTED for n in sorted({*self.files(set_name, k)} - {*self.names(set_name, k)})]
+
+	def enroll(self, set_name, add=(), drop=()):
+		"""参照の一覧に対象を加え、外す変更 {場所: 内容}。変わらなければ空。一覧のない以前のセットでは、今あるすべてから一覧を作る。"""
+		target = Target(set_name)
+		value, old = self.read(target), self.listed(set_name)
+		if not isinstance(value, dict):
+			raise ToolError("format_invalid", "set.json を読めないため、参照の一覧を直せません", set_name)
+		base = {k: self.files(set_name, k) for k in formats.LISTED} if old is None else old
+		new = {k: sorted(({*base.get(k, ())} | {t.name for t in add if t.kind == k}) - {t.name for t in drop if t.kind == k}) for k in formats.LISTED}
+		if old is not None and all(sorted(old.get(k, ())) == new[k] for k in formats.LISTED):
+			return {}
+		return {self.path(target): jsonio.dumps({**value, "assets": new}).encode("utf-8")}
 
 	def targets(self, set_name):
 		return [Target(set_name)] + [Target(set_name, k, n) for k in formats.KINDS for n in self.names(set_name, k)]
 
 	def read(self, target):
-		"""形式を調べずに読む。以前の項目名で書かれたテクスチャ、パーツ、パーティクルは、今の項目名に直す。"""
+		"""形式を調べずに読む。以前の項目名で書かれたセット、テクスチャ、パーツ、パーティクルは、今の項目名に直す。"""
 		value = jsonio.load(self.path(target), str(target))
-		return catalog.upgrade(value) if target.key == "id" and isinstance(value, dict) else value
+		return upgrade(target, value)
 
 	def load(self, target):
 		"""読み込み、形式が正しいことを確かめる。"""

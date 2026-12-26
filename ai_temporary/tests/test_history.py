@@ -179,7 +179,7 @@ def test_history(dmm, store, root):
 	dmm("set", f"{S}/parts/nothing", "description=a")
 	dmm("delete", f"{S}/parts/portcullis", "--force")
 	entries = dmm("history")[1]["data"]["entries"]
-	assert [e["number"] for e in entries] == [2, 1] and entries[0]["files"] == [{"path": f"{S}/parts/portcullis.part.json", "change": "delete"}] and entries[1]["work"]["text"] == "樽"
+	assert [e["number"] for e in entries] == [2, 1] and entries[0]["files"] == [{"path": f"{S}/parts/portcullis.part.json", "change": "delete"}, {"path": f"{S}/set.json", "change": "edit"}] and entries[1]["work"]["text"] == "樽"
 	assert [e["number"] for e in dmm("history", f"{S}/parts/barrel")[1]["data"]["entries"]] == [1]
 	assert len(dmm("history", "--limit", "1")[1]["data"]["entries"]) == 1
 	# dmm の外での変更も、次の変更のときに残す

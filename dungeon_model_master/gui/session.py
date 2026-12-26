@@ -10,10 +10,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .. import backup, changes, compare, preview, work
+from .. import backup, changes, compare, opened, preview, work
 from ..assets import formats, history, jsonio, lock
 from ..assets.places import STATE
-from ..assets.store import Target, check, parse_target
+from ..assets.editing import Editor
+from ..assets.store import Target, check, parse_target, upgrade
 from ..errors import ToolError
 from ..texture import images
 from ..system_folder import temporary
@@ -83,6 +84,7 @@ class Session(QObject):
 		"""AI の動きを調べ始める。同じプロジェクトを別の画面で開いていたら、ToolError になる。"""
 		if self.presence is None:
 			self.presence = lock.Presence(self.disk.root)
+			self._note(opened.note)
 		self.poller.start()
 		self.guard(self.minutes)
 		self.remember()
@@ -107,6 +109,14 @@ class Session(QObject):
 		if self.presence:
 			self.presence.close()
 			self.presence = None
+			self._note(opened.forget)
+
+	def _note(self, action):
+		"""開いているプロジェクトの記録を直す。残せなくても、画面は使える。"""
+		try:
+			action(self.disk.root)
+		except (ToolError, OSError) as e:
+			self.failed.emit(f"開いているプロジェクトを記録できません: {getattr(e, 'message', e)}")
 
 	# ---- 未保存の変更 ----
 
@@ -149,14 +159,29 @@ class Session(QObject):
 		self.store, self.folder, self.pending, self.text = self.disk, None, {}, ""
 
 	def relabel(self, target, **labels):
-		"""表示用の名前とメモを変える。空なら項目を取り除く。絵と形は変わらないため、画像は確かめ直さない。変えられたら True。"""
+		"""表示用の名前とメモを変える。空なら項目を取り除く。変えられたら True。"""
 		if self.busy:
 			return False
-		path = self.store.path(target).relative_to(self.store.assets).as_posix()
 		try:
 			value = {k: v for k, v in {**self.store.read(target), **labels}.items() if v or k not in labels}
 			if value == self.store.read(target):
 				return True
+		except (ToolError, OSError) as e:
+			self.failed.emit(getattr(e, "message", None) or str(e))
+			return False
+		if not self._edit(target, value, changes.RELABEL):
+			return False
+		if target.kind == "sets":
+			self.reloaded.emit()
+		else:
+			self.relabeled.emit(str(target))
+		self.saved.emit()
+		return True
+
+	def _edit(self, target, value, text):
+		"""1 つのファイルだけを、未保存の変更として変える。絵と形が変わらない変更に使い、画像は確かめ直さない。変えられたら True。"""
+		path = self.store.path(target).relative_to(self.store.assets).as_posix()
+		try:
 			issues = check(target, value)
 			if issues:
 				raise ToolError("format_invalid", issues[0]["message"], str(target), issues)
@@ -173,8 +198,7 @@ class Session(QObject):
 		except (ToolError, OSError) as e:
 			self.failed.emit(getattr(e, "message", None) or str(e))
 			return False
-		same = path in now and jsonio.parse(now[path], path) == value
-		if same:
+		if path in now and upgrade(target, jsonio.parse(now[path], path)) == value:
 			self.pending.pop(path, None)
 			self.base.pop(path, None)
 		else:
@@ -185,11 +209,93 @@ class Session(QObject):
 			self._drop_draft()
 			self.base = {}
 			self._drop_backup()
-		elif changes.RELABEL not in self.text:
-			self.text = f"{self.text}、{changes.RELABEL}" if self.text else changes.RELABEL
-		self.relabeled.emit(str(target))
-		self.saved.emit()
+		else:
+			self.text = self._joined(text)
 		return True
+
+	def _joined(self, text):
+		return self.text if text in self.text else f"{self.text}、{text}" if self.text else text
+
+	# ---- パーツセット ----
+
+	def _ready(self):
+		if self.busy or self.work["state"] == "active":
+			raise ToolError("working", "ほかの処理が終わってから、やり直してください" if self.busy else "AI が作業中のため、変更できません")
+
+	def exclude(self, text):
+		"""セットの参照から外す。ファイルは残し、保存するまで set.json も変えない。"""
+		self._ready()
+		editor = Editor(self.store, True)
+		result = editor.exclude(parse_target(text))
+		target = Target(result.target.set)
+		if self._edit(target, jsonio.parse(editor.staged[self.store.path(target)], str(target)), changes.RELIST):
+			self.reload()
+			self.saved.emit()
+			more = len(result.changes) - 1
+			self.notice.emit(f"{result.target.name} を除外しました{f'（動き {more} 個も）' if more else ''}。まだ保存していません")
+
+	def include(self, targets):
+		"""フォルダにあるものを、セットに戻す。除外している間に古くなった画像は、作り直す。"""
+		self._ready()
+		editor = Editor(self.store, True)
+		result = editor.include_all(targets)
+		names = [str(t) for t in targets]
+		if not result.changes:
+			self.reveal(names)
+			self.notice.emit("すでにパーツセットに含まれています")
+			return
+		files = {**history.scan(self.store), **{p.relative_to(self.store.assets).as_posix(): data for p, data in editor.staged.items()}}
+
+		def told(pending):
+			self.reveal([c["path"] for c in result.changes], names[0])
+			return "パーツセットに戻しました。まだ保存していません" if pending else "パーツセットに戻しました。保存した内容と同じです"
+		self._stage(files, self._joined(changes.RELIST), told)
+
+	def reveal(self, names, first=None):
+		"""加えたものを、確認済みとして一覧で選ぶ。"""
+		self.seen.update({n: self.digest(parse_target(n)) for n in names})
+		self.view["selected"] = first or names[0]
+		self.reloaded.emit()
+		self.select(self.view["selected"])
+
+	def gather(self, plan):
+		"""ほかの場所のパーツなどを、直ちに複製して加える。"""
+		self._ready()
+		name = "、".join(plan.named(t).name for t in plan.targets)
+
+		def action():
+			result = Editor(self.disk).gather(plan)
+			changes.refresh(self.disk, [plan.set])
+			return result
+
+		def done(result):
+			self._settled()
+			first = str(plan.named(plan.targets[0]))
+			self.reveal([*(c["path"] for c in result.changes), first], first)
+			wrong = f"。確認が必要な点: {result.warnings[0]['message']}" if result.warnings else ""
+			self.notice.emit(f"{name} を追加しました（複製 {len(result.changes)} 個）{wrong}")
+		self._run("パーツを追加しています", lambda: changes.by_human(self.disk, f"{name} を追加"[:200], action), done)
+
+	def add_set(self, name, labels):
+		self._ready()
+		changes.by_human(self.disk, f"パーツセット {name} を追加", lambda: Editor(self.disk).new(Target(name), content={k: v for k, v in labels.items() if v}))
+		self._settled()
+		self.choose_set(name)
+		self.notice.emit(f"パーツセット {name} を追加しました")
+
+	def delete_set(self, name):
+		"""assets と output のフォルダを、直ちに消す。"""
+		self._ready()
+
+		def done(_):
+			self._settled()
+			self.notice.emit(f"パーツセット {name} を削除しました")
+		self._run("パーツセットを削除しています", lambda: changes.by_human(self.disk, f"パーツセット {name} を削除", lambda: Editor(self.disk).delete(Target(name), True)), done)
+
+	def _settled(self):
+		"""画面からの直ちに行う変更の後で、読み直す。"""
+		self.signature = self._sign()
+		self.reload()
 
 	def save(self, force=False):
 		"""未保存の変更をファイルに書く。書けたら True。外でも変わっていれば、force でない限り書かない。"""
@@ -295,7 +401,7 @@ class Session(QObject):
 
 	def _exists(self, text):
 		try:
-			return self.store.exists(parse_target(text))
+			return self.store.includes(parse_target(text))
 		except ToolError:
 			return False
 
@@ -474,7 +580,7 @@ class Session(QObject):
 	def reload(self):
 		self.end_comparison()
 		if self.view["set"] not in self.store.sets():
-			self.view["set"] = next(iter(self.store.sets()), None)
+			self.view.update(set=next(iter(self.store.sets()), None), selected="", use={})
 		self._drop_missing()
 		self.reloaded.emit()
 

@@ -11,6 +11,7 @@ from .errors import ToolError
 from .texture import images
 
 
+RELIST = "パーツセットに含めるものの変更"
 RELABEL = "名前とメモの変更"		# GUI で名前とメモだけを変えたときの説明
 
 
@@ -83,7 +84,7 @@ def save_by_human(store, pending, base, text, force=False):
 			for name in sets:
 				jsonio.commit({p: None for p in history.leftovers(store, name)})
 			refresh(store, sets)
-		recorded(store, text, {"id": f"human-{work.now()}", "text": "GUI で名前とメモを変更" if text == RELABEL else "GUI で復元"}, action)
+		recorded(store, text, {"id": f"human-{work.now()}", "text": "GUI で名前とメモを変更" if text == RELABEL else "GUI で復元" if text.startswith("履歴 ") else f"GUI で{text}"}, action)
 		failed = []
 		for name in sets:
 			try:
@@ -92,6 +93,14 @@ def save_by_human(store, pending, base, text, force=False):
 			except ToolError:
 				failed.append(name)
 		return failed
+
+
+def by_human(store, text, action):
+	"""画面から直ちに行う変更。セットの追加と削除、インポートに使う。"""
+	with lock.exclusive(store.root, 3):
+		if work.read(store)["state"] == "active":
+			raise ToolError("working", "AI が作業中のため、変更できません")
+		return recorded(store, text, {"id": f"human-{work.now()}", "text": f"GUI で{text}"}, action)[0]
 
 
 def presets_path(store):

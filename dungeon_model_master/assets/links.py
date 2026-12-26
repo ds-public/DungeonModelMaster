@@ -11,8 +11,8 @@ def outgoing(target, value):
 		for f, v, path in target.format.walk(value, ()) if isinstance(f, fields.Name) and f.ref]
 
 
-def incoming(store, target):
-	"""target を参照しているアセットと、読めなかったアセットを返す。"""
+def incoming(store, target, listing=False):
+	"""target を参照しているアセットと、読めなかったアセットを返す。listing なら、セットの参照の一覧も含める。"""
 	users, broken = [], []
 	for other in store.targets(target.set):
 		if other == target:
@@ -22,10 +22,34 @@ def incoming(store, target):
 		except ToolError:
 			broken.append(other)
 			continue
-		paths = [path for to, path, _ in outgoing(other, value) if to == target]
+		paths = [path for to, path, _ in outgoing(other, value) if to == target and (listing or path[0] != "assets")]
 		if paths:
 			users.append((other, value, paths))
 	return users, broken
+
+
+def needed(store, target):
+	"""target と、それが直接か間接に参照しているもの。見つからないものがあれば止める。"""
+	found, waiting = [], [target]
+	while waiting:
+		one = waiting.pop()
+		if one not in found:
+			found.append(one)
+			waiting += [to for to, _, _ in outgoing(one, store.load(one))]
+	return found
+
+
+def family(store, target):
+	"""target と、それだけのためにあるもの。パーツなら、そのパーツを動かすアニメーション。"""
+	out = [target]
+	for name in store.names(target.set, "animations") if target.kind == "parts" else []:
+		animation = Target(target.set, "animations", name)
+		try:
+			if store.load(animation)["target"] == target.name:
+				out.append(animation)
+		except ToolError:
+			continue
+	return out
 
 
 def stand_in(target):
@@ -55,9 +79,12 @@ def check(store, target, value, loaded=None):
 				loaded[other] = None
 		return loaded[other]
 
+	listed = value.get("assets") if target.kind == "sets" else store.listed(target.set)
 	for to, path, kind in outgoing(target, value):
 		if not store.exists(to):
 			fields.problem(issues, "reference_missing", path, f"{to} がありません")
+		elif listed is not None and to.kind in formats.LISTED and to.name not in listed.get(to.kind, ()):
+			fields.problem(issues, "reference_unlisted", path, f"{to} は、パーツセットから除外されています。dmm include で戻してください")
 		elif kind and (part := fetch("parts", to.name)) and part["kind"] != kind:
 			fields.problem(issues, "reference_kind", path, f"{to} の種類は {part['kind']} です（{kind} が必要）")
 	twin = stand_in(target)

@@ -10,14 +10,15 @@ from PySide6.QtGui import QActionGroup, QColor, QPainter
 from PySide6.QtWidgets import QAbstractButton, QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
 
 from .. import preview
-from ..assets import about
+from ..assets import about, gathering
 from ..assets.store import Target
 from ..errors import ToolError
 from ..shape.parts import lively
-from . import placement, start, theme, tips
+from . import placement, sets, start, theme, tips
 from .canvas import DungeonCanvas, PartCanvas, TextureCanvas
 from .controls import ControlDialog
 from .panels import AssetList, HistoryDialog, LabelBar, LightPanel, MapPanel, PreviewDialog, TIMES, scroll
+from .qt_dialogs import FileDialog
 from .session import BACKUPS
 from .stage import Flow, Stage
 from .tips import Tips
@@ -317,6 +318,9 @@ class MainWindow(QMainWindow):
 		self.assets, self.maps, self.lights, self.records = AssetList(session, self.renderer), MapPanel(session), LightPanel(session), HistoryDialog(session, self)
 		self.controls = ControlDialog(self)
 		self.assets.use.connect(self._use)
+		for signal, run, title in ((self.assets.add, self._add_parts, "パーツを追加"), (self.assets.exclude, session.exclude, "パーツセットから除外"),
+				(self.assets.add_set, self._add_set, "パーツセットを追加"), (self.assets.edit_set, self._edit_set, "パーツセットの名前とメモを変更"), (self.assets.delete_set, self._delete_set, "パーツセットを削除")):
+			signal.connect(lambda *given, run=run, title=title: self._try(title, run, *given))
 		self.settings = QTabWidget()
 		for w, text in ((scroll(self.maps), "外観設定"), (scroll(self.lights), "環境設定")):
 			self.settings.addTab(w, text)
@@ -577,6 +581,52 @@ class MainWindow(QMainWindow):
 		self.maps.assign(text)
 		self.tabs.setCurrentIndex(1)
 
+	def _try(self, title, run, *given):
+		"""パーツセットの操作を行う。できなければ、理由を画面の中央に示す。"""
+		self.asset.labels.commit()
+		try:
+			run(*given)
+		except (ToolError, OSError) as e:
+			self._refuse(title, e if isinstance(e, ToolError) else ToolError("io_failed", f"ファイルを扱えません: {e}"))
+
+	def _refuse(self, title, error):
+		sets.refuse(self, title, error)
+
+	def _add_set(self):
+		dialog = sets.SetDialog(self, self.session.disk)
+		if dialog.exec() and self.settle():
+			self.session.add_set(*dialog.values())
+
+	def _edit_set(self):
+		name = self.session.view["set"]
+		dialog = sets.SetDialog(self, self.session.store, name)
+		if dialog.exec():
+			self.session.relabel(Target(name), **dialog.values()[1])
+
+	def _delete_set(self):
+		name = self.session.view["set"]
+		if self.settle() and self._choose("パーツセットを削除", *sets.deletion(self.session.disk, name), "削除する", careful=True) == 0:
+			self.session.delete_set(name)
+
+	def _add_parts(self):
+		"""パーツセットのフォルダから選ぶ。中のものは参照に戻し、ほかの場所のものは複製する。"""
+		name, disk = self.session.view["set"], self.session.disk
+		found, _ = FileDialog.getOpenFileNames(self, "パーツを追加", str(disk.assets / name), sets.FILTER)
+		if not found:
+			return
+		inside, outside = sets.sort_out(disk, name, [Path(p) for p in found])
+		if inside and outside:
+			raise ToolError("mixed_places", "パーツセットのフォルダの中と外のファイルは、分けて追加してください")
+		if inside:
+			self.session.include(inside)
+		elif self.settle():
+			plan = gathering.Plan(disk, name, outside)
+			if plan.clashes and self._choose("パーツを追加", *sets.conflict(plan), "別の名前で追加") != 0:
+				return
+			if plan.warnings and self._choose("パーツを追加", plan.warnings[0]["message"], "大きさは変えずに追加します。", "追加する") != 0:
+				return
+			self.session.gather(plan)
+
 	def _changed(self, path):
 		if path.split(".")[0] in ("", "screen", "time", "distance", "fog"):
 			self._show_view()
@@ -684,14 +734,16 @@ class MainWindow(QMainWindow):
 			session.discard()
 		return False
 
-	def _choose(self, title, text, more, *names, cancel="キャンセル"):
-		"""選んだボタンの番号を返す。やめたら None。"""
+	def _choose(self, title, text, more, *names, cancel="キャンセル", careful=False):
+		"""選んだボタンの番号を返す。やめたら None。careful なら、Enter ではやめるほうを選ぶ。"""
 		box = QMessageBox(QMessageBox.Icon.Question, title, text, parent=self)
 		box.setInformativeText(more)
 		roles = (QMessageBox.ButtonRole.AcceptRole, QMessageBox.ButtonRole.DestructiveRole)
 		buttons = [box.addButton(n, r) for n, r in zip(names, roles)]
-		box.setEscapeButton(box.addButton(cancel, QMessageBox.ButtonRole.RejectRole))
-		box.setDefaultButton(buttons[0])
+		stop = box.addButton(cancel, QMessageBox.ButtonRole.RejectRole)
+		box.setEscapeButton(stop)
+		box.setDefaultButton(stop if careful else buttons[0])
+		box.setTextFormat(Qt.TextFormat.PlainText)
 		box.exec()
 		return next((i for i, b in enumerate(buttons) if b is box.clickedButton()), None)
 

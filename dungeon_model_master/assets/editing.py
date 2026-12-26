@@ -2,12 +2,13 @@
 
 import copy
 import shutil
+import uuid
 
 from ..errors import ToolError
 from ..texture import edits, images
-from . import formats, jsonio, links, store as stores
+from . import formats, history, jsonio, links, store as stores
+from .places import STATE
 from .store import Target
-
 
 
 def fixed(target):
@@ -16,7 +17,7 @@ def fixed(target):
 
 
 TEMPLATES = {
-	"sets": {},
+	"sets": {"assets": {}},
 	"styles": {"palette": [{"color": "#8F8A4C", "weight": 1}]},
 	"textures": {"style": "default", "pattern": {"kind": "courses"}},
 	"parts": {"kind": "wall", "shape": {"generator": "wall"}, "materials": {}},
@@ -58,7 +59,9 @@ class Editor:
 		self.store, self.dry_run = store, dry_run
 
 	def _label(self, path):
-		return path.relative_to(self.store.root).as_posix()
+		# 画面の下書きでは、assets だけが別の場所にある
+		assets = self.store.assets
+		return path.relative_to(assets.parent if path.is_relative_to(assets) else self.store.root).as_posix()
 
 	def _verify(self, target, value):
 		issues = stores.check(target, value)
@@ -76,6 +79,7 @@ class Editor:
 			if not self.store.exists(Target(target.set)):
 				raise ToolError("set_missing", f"セット {target.set} がありません。先に dmm new {target.set} で作ってください", str(target))
 			self._require_free(target)
+			files = {**files, **self.store.enroll(target.set, [target])}
 		self._verify(target, value)
 		changes = differences(old, value) if old else [{"path": "", "after": value}]
 		return Result(target, changes, self._commit({**files, self.store.path(target): jsonio.dumps(value).encode("utf-8")}))
@@ -90,7 +94,8 @@ class Editor:
 		path = self.store.path(target)
 		# セットのフォルダだけが残っている場合も、中身を巻き込まないよう止める
 		if path.exists() or (target.kind == "sets" and path.parent.exists() and any(path.parent.iterdir())):
-			raise ToolError("already_exists", "同じ名前のものがすでにあります", str(target))
+			hidden = target.kind != "sets" and not self.store.includes(target)
+			raise ToolError("already_exists", "同じ名前のファイルが、パーツセットから除外されて残っています。使うなら dmm include で戻し、不要なら dmm delete で削除してください" if hidden else "同じ名前のものがすでにあります", str(target))
 		twin = links.stand_in(target)
 		if twin and self.store.exists(twin):
 			raise ToolError("already_exists", f"{twin} と同じ名前は使えません", str(target))
@@ -112,9 +117,14 @@ class Editor:
 				if body.get(key, head[key]) != head[key]:
 					raise ToolError("content_mismatch", f"{key} が対象と一致していません", str(target))
 		value = {**head, **{k: v for k, v in body.items() if k not in fixed(target)}}
+		if target.kind == "sets":
+			value.setdefault("assets", {})
+			enrolled = {}
+		else:
+			enrolled = self.store.enroll(target.set, [target])
 		# 取り込んだ元の画像も複製する
 		pictures = self.store.source_paths(source) if source and target.kind == "textures" else []
-		return self._save(target, value, [{"path": "", "after": value}], {self.store.source_path(target, p.suffix[1:]): p.read_bytes() for p in pictures})
+		return self._save(target, value, [{"path": "", "after": value}], {**{self.store.source_path(target, p.suffix[1:]): p.read_bytes() for p in pictures}, **enrolled})
 
 	def replace(self, target, value):
 		old = self.store.read(target)
@@ -175,8 +185,8 @@ class Editor:
 
 		return self.replace(target, merge(self.store.read(target), patch))
 
-	def _users(self, target):
-		users, broken = links.incoming(self.store, target)
+	def _users(self, target, listing=False):
+		users, broken = links.incoming(self.store, target, listing)
 		if broken:
 			raise ToolError("references_unknown", f"読めないファイルがあり、参照を確認できません: {'、'.join(map(str, broken))}", str(target))
 		return users
@@ -191,7 +201,7 @@ class Editor:
 		value = {**self.store.load(target), target.key: name}
 		changes = {self.store.path(new): jsonio.dumps(value).encode("utf-8"), self.store.path(target): None}
 		report = [{"path": target.key, "before": target.name, "after": name}]
-		for other, content, paths in self._users(target):
+		for other, content, paths in self._users(target, True):
 			for path in paths:
 				links.put(content, path, name)
 				report.append({"path": f"{other}:{'.'.join(map(str, path))}", "before": target.name, "after": name})
@@ -233,16 +243,94 @@ class Editor:
 			issues = [{"code": "referenced", "path": f"{other}:{'.'.join(map(str, path))}", "message": "参照しています"} for other, _, paths in users for path in paths]
 			raise ToolError("referenced", "ほかのアセットから参照されています。削除する場合は --force を付けてください", str(target), issues)
 		paths = [self.store.path(target), *([*self.store.edits_paths(target), *images.files(self.store, target), *self.store.source_paths(target)] if target.kind == "textures" else [])]
-		return Result(target, [], self._commit({p: None for p in paths}))
+		return Result(target, [], self._commit({**{p: None for p in paths}, **(self.store.enroll(target.set, drop=[target]) if target.kind in formats.LISTED and self.store.exists(Target(target.set)) else {})}))
+
+	def include_all(self, targets):
+		"""1 つのセットの、複数の対象をまとめて戻す。"""
+		group = [t for one in targets for t in links.needed(self.store, one)]
+		return self._relist(Target(targets[0].set), "include", [t for t in dict.fromkeys(group) if t.kind in formats.LISTED and not self.store.includes(t)], add=group)
+
+	def include(self, target):
+		"""フォルダにあるファイルを、セットが参照するようにする。参照しているものも合わせて戻す。セットを指定すると、フォルダにあるすべてを戻す。"""
+		if not self.store.exists(target):
+			raise ToolError("not_found", "見つかりません", str(target))
+		if target.kind == "sets":
+			group = [Target(target.set, k, n) for k in formats.LISTED for n in self.store.files(target.set, k)]
+		elif target.kind in formats.LISTED:
+			return self.include_all([target])
+		else:
+			raise ToolError("target_invalid", "テクスチャ、パーツ、アニメーション、パーティクルか、セットを指定してください", str(target))
+		return self._relist(target, "include", [t for t in group if t.kind in formats.LISTED and not self.store.includes(t)], add=group)
+
+	def exclude(self, target):
+		"""ファイルを残したまま、セットが参照しないようにする。パーツなら、そのパーツを動かすアニメーションも外す。"""
+		if target.kind not in formats.LISTED:
+			raise ToolError("target_invalid", "テクスチャ、パーツ、アニメーション、パーティクルのどれかを指定してください", str(target))
+		if not self.store.exists(target) and target.name in (self.store.listed(target.set) or {}).get(target.kind, ()):
+			# ファイルが外で消されて、一覧だけに残っている
+			return self._relist(target, "exclude", [target], drop=[target])
+		if not self.store.includes(target):
+			raise ToolError("not_found", "このパーツセットには含まれていません", str(target))
+		group = links.family(self.store, target)
+		users = {str(other): None for one in group for other, _, _ in self._users(one) if other not in group}
+		if users:
+			raise ToolError("referenced", "ほかで使っているため、除外できません", str(target), [{"code": "referenced", "path": name, "message": "使っています" if "/" in name else "初期の割り当てか、背景などで使っています"} for name in users])
+		return self._relist(target, "exclude", group, drop=group)
+
+	def _relist(self, target, word, group, **change):
+		files = self.store.enroll(target.set, **change)
+		self.staged = files		# 画面では、書かずに未保存の変更にする
+		return Result(target, [{"path": str(t), "after": word} for t in group], self._commit(files) if files else [])
+
+	def gather(self, plan):
+		"""インポートする。plan は gathering.Plan。"""
+		files = plan.changes()
+		done = self._commit(files) if files else []
+		names = [plan.named(t) for t in plan.items]
+		warnings = list(plan.warnings)
+		if not self.dry_run:
+			warnings += [{**i, "target": str(t)} for t in names for i in links.check(self.store, t, self.store.load(t))]
+		return Result(plan.named(plan.targets[0]), [{"path": str(t), "after": "import"} for t in names], done, warnings)
 
 	def _delete_set(self, target, force):
 		folder = self.store.path(target).parent
+		output = self.store.root / "output" / target.set
 		files = sorted(self._label(p) for p in folder.rglob("*") if p.is_file())
 		if len(files) > 1 and not force:
 			raise ToolError("not_empty", f"セットのフォルダに {len(files)} 個のファイルがあります。すべて消す場合は --force を付けてください", str(target))
+		written = sorted(self._label(p) for p in output.rglob("*") if p.is_file())
+		odd = strangers(self.store, target.set)
 		if not self.dry_run:
-			shutil.rmtree(folder)
-		return Result(target, [], files)
+			self._discard([p for p in (folder, output) if p.is_dir()])
+		return Result(target, [], files + written, [{"code": "unknown_file", "target": str(target), "message": f"{name} は、このツールで作ったものではないため、履歴から戻せません"} for name in odd])
+
+	def _discard(self, folders):
+		"""フォルダごと消す。使用中のファイルがあれば、途中まで消さずに止まるよう、先に 1 か所へ移す。"""
+		away = self.store.root / STATE / f"deleted-{uuid.uuid4().hex[:8]}"
+		away.mkdir(parents=True)
+		moved = []
+		try:
+			for i, folder in enumerate(folders):
+				folder.rename(away / str(i))
+				moved.append((away / str(i), folder))
+		except OSError as e:
+			for now, before in moved:
+				now.rename(before)
+			away.rmdir()
+			raise ToolError("io_failed", f"フォルダを削除できません。中のファイルを開いているアプリを閉じてから、やり直してください: {e}", str(folder)) from e
+		shutil.rmtree(away, ignore_errors=True)
+
+
+def strangers(store, set_name):
+	"""セットのフォルダにある、このツールで作ったものではないファイル。削除すると、履歴からも戻せない。"""
+	folder, output = store.assets / set_name, store.root / "output" / set_name
+	known = {p for pattern in (*history.SOURCES, "generated/*") for p in folder.glob(pattern)}
+	try:
+		listing = jsonio.load(output / "parts.json")
+		known |= {output / "parts.json", *(output / name for name in listing["files"])}
+	except (ToolError, KeyError, TypeError):
+		pass
+	return sorted(p.relative_to(store.root).as_posix() for top in (folder, output) for p in top.rglob("*") if p.is_file() and p not in known)
 
 
 def validate(store, target=None):

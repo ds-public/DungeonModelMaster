@@ -8,9 +8,9 @@ import re
 from pathlib import Path
 
 from ..errors import ToolError
-from . import jsonio
+from . import formats, jsonio
 from .places import STATE
-from .store import Store
+from .store import Store, Target
 
 SOURCES = ("set.json", "styles/*.style.json", "textures/*.texture.json", "textures/*.edits.json", "textures/*.source.*", "parts/*.part.json", "animations/*.anim.json", "particles/*.particle.json")
 
@@ -142,6 +142,12 @@ def restore(store, number, target=None, dry_run=False, sets=None):
 			return belongs(name, target)
 	names = sorted(p for p in {*old, *now} if keep(p) and old.get(p) != now.get(p))
 	changes = {store.assets / p: old.get(p) for p in names}
+	if names and target and target.kind in formats.LISTED and store.exists(Target(target.set)) and store.listed(target.set) is not None:
+		# 戻したものはセットに含め、なくなったものは外す
+		back = store.path(target).relative_to(store.assets).as_posix() in old
+		for path, data in store.enroll(target.set, *(([target], ()) if back else ((), [target]))).items():
+			changes[path] = data
+			names.append(path.relative_to(store.assets).as_posix())
 	for p in names:
 		# なくなるテクスチャの画像も消す
 		if p.endswith(".texture.json") and p not in old:
@@ -155,7 +161,7 @@ def restore(store, number, target=None, dry_run=False, sets=None):
 
 def leftovers(store, name):
 	"""設定のなくなったテクスチャの、生成した画像。"""
-	generated, known = store.assets / name / "generated", store.names(name, "textures")
+	generated, known = store.assets / name / "generated", store.files(name, "textures")
 	return [f for p in generated.glob("*.generated.json") for f in _images(generated, p.name[:-len(".generated.json")]) if p.name[:-len(".generated.json")] not in known]
 
 

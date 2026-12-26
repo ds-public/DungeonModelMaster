@@ -10,8 +10,8 @@ from dungeon_kit import animation as motion
 from dungeon_kit import particle
 from dungeon_kit.render import Renderer
 
-from .. import __version__, changes, compare, export, preview, renders, work
-from ..assets import about, editing, formats, history, jsonio, links, lock
+from .. import __version__, changes, compare, export, opened, preview, renders, work
+from ..assets import about, editing, formats, gathering, history, jsonio, links, lock
 from ..assets.places import adopt
 from ..assets.store import Store, parse_target, slots
 from ..errors import ToolError
@@ -44,6 +44,7 @@ def build_parser():
 	p = add("project", run_project, "プロジェクトの名前と説明。指定した項目だけを変え、履歴には残さない")
 	p.add_argument("--name")
 	p.add_argument("--memo", help="空の文字で消す")
+	add("current", run_current, "人間が画面で開いているプロジェクトと、選んでいるパーツセット")
 	p = add("list", run_list, "アセットの一覧")
 	p.add_argument("set", nargs="?")
 	p = add("show", run_show, "内容、既定値を補った値、参照")
@@ -55,6 +56,14 @@ def build_parser():
 	group = p.add_mutually_exclusive_group()
 	group.add_argument("--from", dest="source", help="複製する対象")
 	group.add_argument("--file", help="内容を書いた JSON。- で標準入力")
+	p = add("import", run_import, "ほかの場所のパーツなどを、参照しているものごと複製して、セットに追加", True)
+	p.add_argument("files", nargs="+", metavar="file", help="*.part.json、*.texture.json、*.anim.json、*.particle.json のどれか")
+	p.add_argument("--set", required=True, help="追加先のセット")
+	p.add_argument("--rename", action="store_true", help="同じ名前で中身の違うものがあれば、別の名前にして追加する。省くと、追加せずに止める")
+	p = add("include", run_include, "フォルダにあるファイルを、セットが参照するようにする", True)
+	p.add_argument("target", help="セットだけを指定すると、フォルダにあるすべてを対象にする")
+	p = add("exclude", run_exclude, "ファイルを残したまま、セットが参照しないようにする", True)
+	p.add_argument("target")
 	p = add("set", run_set, "項目の変更", True)
 	p.add_argument("target")
 	p.add_argument("items", nargs="*", metavar="項目=値")
@@ -265,7 +274,7 @@ def run_list(args, store):
 			raise ToolError("not_found", "セットが見つかりません", args.set)
 	sets, lines, warnings = [], [], []
 	for name in [args.set] if args.set else store.sets():
-		entry = {"name": name, "description": "", "assets": []}
+		entry = {"id": name, "name": "", "memo": "", "assets": [], "unlisted": [str(t) for t in store.unlisted(name)]}
 		for target in store.targets(name):
 			try:
 				value = store.load(target)
@@ -274,14 +283,15 @@ def run_list(args, store):
 				value = {}
 			text = value.get("description", "")
 			if target.kind == "sets":
-				entry["description"] = text
-				lines.append(f"{name}  {text}")
+				entry.update({k: value.get(k, "") for k in formats.LABELS})
+				lines.append(f"{name}  {entry['memo']}" + (f"  [{value['name']}]" if value.get("name") else ""))
 				continue
 			item = {"target": str(target), "kind": target.kind, target.key: target.name, "description": text, **({k: value[k] for k in formats.LABELS if value.get(k)} if target.key == "id" else {})}
 			if target.kind == "parts" and value:
 				item["partKind"] = value["kind"]
 			entry["assets"].append(item)
 			lines.append(f"  {target.kind}/{target.name}  {text}" + (f"  [{value['name']}]" if target.key == "id" and value.get("name") else ""))
+		lines += [f"  {t.kind}/{t.name}  （除外中。ファイルだけがある）" for t in store.unlisted(name)]
 		sets.append(entry)
 	return 0, {"sets": sets}, lines or ["セットはありません"], warnings
 
@@ -326,6 +336,30 @@ def run_new(args, store):
 	return edited(editing.Editor(store, args.dry_run).new(parse_target(args.target), source, content), args)
 
 
+def run_import(args, store):
+	plan = gathering.Plan(store, args.set, args.files)
+	if plan.clashes and not args.rename:
+		raise ToolError("import_conflict", "同じ名前で中身の違うものがあるため、追加しませんでした。別の名前で追加するなら --rename を付けてください", args.set, [{"code": "import_conflict", "path": str(t), "message": "すでにあります"} for t in plan.clashes])
+	result = editing.Editor(store, args.dry_run).gather(plan)
+	if not args.dry_run:
+		changes.refresh(store, [args.set])
+	code, data, lines, warnings = edited(result, args)
+	data.update(imported=[c["path"] for c in result.changes], shared=[str(t) for t in plan.shared], renamed={str(t): n for t, n in plan.renamed.items()})
+	return code, data, [lines[0], *(f"  追加: {c['path']}" for c in result.changes), *(f"  すでにあるものを使用: {t}" for t in plan.shared)], warnings
+
+
+def relisted(result, args, text):
+	return 0, {**result.to_json(), "dryRun": args.dry_run}, [f"{text}{'する対象' if args.dry_run else 'しました'}: {c['path']}" for c in result.changes] or ["参照の一覧を作りました" if result.files else "変更はありません"], []
+
+
+def run_include(args, store):
+	return relisted(editing.Editor(store, args.dry_run).include(parse_target(args.target)), args, "追加")
+
+
+def run_exclude(args, store):
+	return relisted(editing.Editor(store, args.dry_run).exclude(parse_target(args.target)), args, "除外")
+
+
 def assignments(texts):
 	"""「項目=値」を (項目, 値) にする。"""
 	items = []
@@ -362,7 +396,7 @@ def run_rename(args, store):
 def run_delete(args, store):
 	result = editing.Editor(store, args.dry_run).delete(parse_target(args.target), args.force)
 	label = "削除する対象: " if args.dry_run else "削除しました: "
-	return 0, {**result.to_json(), "dryRun": args.dry_run}, [label + f for f in result.files], []
+	return 0, {**result.to_json(), "dryRun": args.dry_run}, [label + f for f in result.files], result.warnings
 
 
 def textures(store, target):
@@ -615,6 +649,11 @@ def run_unity(args, store):
 	return 0, {"set": target.set, "placed": count, "dryRun": args.dry_run}, lines, []
 
 
+def run_current(args, store):
+	found = opened.current()
+	return 0, {"open": found}, [f"{e['project']}  {e['set'] or '（パーツセットなし）'}{'（' + e['setName'] + '）' if e['setName'] else ''}" for e in found] or ["画面で開いているプロジェクトはありません"], []
+
+
 def run_view(args, store):
 	value = preview.current_view(store)
 	return 0, {"view": value}, [jsonio.dumps(value).rstrip()], []
@@ -684,6 +723,9 @@ def execute(argv):
 	try:
 		args = build_parser()[0].parse_args(argv)
 		command = args.command
+		if args.run is run_current:
+			# 対象のプロジェクトを知るためのコマンドなので、プロジェクトは開かない
+			return command, *run_current(args, None)[:3], [], []
 		store = Store(Path(args.root or os.environ.get("DMM_ROOT") or "."))
 		adopt(store.root)
 		if args.run is run_work_begin:

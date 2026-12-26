@@ -206,7 +206,7 @@ def build(store, set_name, names=None, old=None):
 			depth = part.get("surface", part.get("shape", {}).get("inset"))
 			item.update({} if depth is None else {"surface": depth})
 	whole = formats.SET.fill(store.load(Target(set_name)))
-	value = {"type": "dungeonPartList", "formatVersion": catalog.VERSION, "set": set_name, "description": whole["description"], "cell": whole["cell"],
+	value = {"type": "dungeonPartList", "formatVersion": catalog.VERSION, "set": set_name, **_labels(whole), "cell": whole["cell"],
 		"materials": list(materials.values()), "parts": part_items, "particles": [_particle(store, set_name, n, v, out) for n, v in particles.items()],
 		**({"backdrops": whole["backdrops"]} if whole["backdrops"] else {}), **({"overlays": whole["overlays"]} if whole["overlays"] else {}), "files": {}}
 	return value, out
@@ -278,6 +278,8 @@ def relabel(store, set_name):
 	if value is None:
 		return False
 	data = path.read_bytes()
+	labels = _labels(store.load(Target(set_name)))
+	value = {k: v for one, old in value.items() if one not in (*formats.LABELS, "description") for k, v in ((one, old), *(labels.items() if one == "set" else ()))}
 	for key, kind in (("materials", "textures"), ("parts", "parts"), ("particles", "particles")):
 		names = store.names(set_name, kind)
 		for i, item in enumerate(value.get(key, [])):

@@ -107,7 +107,7 @@ def test_former_project(store, root, raw):
 	assert not about.path(root).exists()
 	found = start.examine(root)
 	assert not found.problem and found.name == root.name and found.saved
-	assert raw(root, "set", "stone_ruins", "description=説明")[0] == 0
+	assert raw(root, "set", "stone_ruins", "memo=説明")[0] == 0
 	assert about.path(root).name == f"{root.name}.dmm.json" and "name" not in about.read(root)
 
 

@@ -69,7 +69,7 @@ def test_broken_references(store, root):
 	assert codes(results, f"{S}/parts/pillar") == [("json_invalid", "")]
 	assert codes(results, f"{S}/parts/barrel") == [("material_missing", "materials.iron")]
 	# 読めない柱への参照は、種類を調べられないだけで誤りにしない
-	assert codes(results, S) == []
+	assert [c for c, path in codes(results, S)] == ["reference_missing"] and codes(results, S)[0][1].startswith("assets.textures.")
 
 
 def test_kind_of_reference(dmm):
