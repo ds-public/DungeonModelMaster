@@ -16,7 +16,7 @@ from dungeon_model_master.export import unity
 from test_shape import ready  # noqa: F401
 
 S = "stone_ruins"
-PROJECT = Path(__file__).resolve().parent.parent
+PROJECT = Path(__file__).resolve().parents[2]
 CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><LangVersion>9.0</LangVersion><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
 	<ItemGroup><Compile Include="Tools/**/*.cs" /><Compile Include="UnityStubs.cs" /></ItemGroup>
@@ -86,7 +86,7 @@ def converter(tmp_path_factory):
 	if shutil.which("dotnet") is None:
 		pytest.skip(".NET SDK がない")
 	folder = tmp_path_factory.mktemp("cs")
-	shutil.copy(PROJECT / "tests" / "unity" / "UnityStubs.cs", folder)
+	shutil.copy(PROJECT / "ai_temporary/tests/unity" / "UnityStubs.cs", folder)
 	shutil.copytree(PROJECT / "unity", folder / "Tools", ignore=shutil.ignore_patterns("*.shader", "*.asmdef"))
 	(folder / "tools.csproj").write_text(CSPROJ, encoding="utf-8")
 	run = subprocess.run(["dotnet", "build", "-v", "q", "-nologo", "-o", str(folder / "out")], cwd=folder, capture_output=True, text=True, encoding="utf-8", errors="replace")

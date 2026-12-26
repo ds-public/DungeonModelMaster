@@ -7,7 +7,7 @@
 ```text
 DungeonModelMaster/
 	packages/dungeon_kit/		マップエディタと共有するパッケージ
-	src/dungeon_model_master/
+	dungeon_model_master/		ソフトウェアの本体
 		assets/					JSON の読み書き、検証、参照、履歴
 		texture/				テクスチャの生成と手直し
 		shape/					パーツの形状の生成と、パーツとパーティクルの確認用の画像
@@ -18,8 +18,8 @@ DungeonModelMaster/
 	unity/						Unity 用のエディタ拡張とシェーダーの原本
 	assets/						作成したセット
 	output/						書き出し先
-	tests/
-	Documents/
+	ai_temporary/				開発用のもの。自動試験（tests/）と、その準備の一覧
+	documents/
 	setup.bat、dmm.bat、dmm-gui.bat
 ```
 
@@ -66,7 +66,7 @@ Python 3.15 と、次の版に固定したライブラリを `.venv` に入れ�
 | 形状 | 面の向き、隙間、寸法、三角形の数、UV の面積と向きの衝突 |
 | モデル | JSON と FBX の全頂点の読み戻しと、互いの一致。壊れたファイルの拒否 |
 | 配置 | 柱が必要な角の全組み合わせ |
-| アニメーション | Ease の値、端の扱い、座標の変換。C# の変換も、Unity の型を模した宣言（`tests/unity/`）で実際に動かして比べる。.NET SDK がない環境では省く |
+| アニメーション | Ease の値、端の扱い、座標の変換。C# の変換も、Unity の型を模した宣言（`ai_temporary/tests/unity/`）で実際に動かして比べる。.NET SDK がない環境では省く |
 | パーティクル | 乱数の検算値、細かく刻んだ計算との一致、囲む範囲、どの向きからも正面を向くこと、重なり方、壁との前後 |
 | 作業状態 | 開始、継続、終了、強制解除後の拒否、中断 |
 | GUI | 作業中に全入力が止まること、解除後に読み直すこと |

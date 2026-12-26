@@ -279,5 +279,8 @@ def test_diff_other_kinds(ready):
 
 def test_stop_hook_is_valid():
 	from conftest import PROJECT
-	hooks = json.loads((PROJECT / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
+	path = PROJECT / ".claude" / "settings.json"
+	if not path.exists():
+		pytest.skip("Claude Code の設定は Git で管理しないため、この環境にはない")
+	hooks = json.loads(path.read_text(encoding="utf-8"))["hooks"]
 	assert "work end" in hooks["Stop"][0]["hooks"][0]["command"]

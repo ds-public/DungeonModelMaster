@@ -14,7 +14,7 @@ VARIABLE = "DMM_SYSTEM"
 def system_folder() -> Path:
 	"""使う側が、必要になったときに作る。"""
 	given = os.environ.get(VARIABLE)
-	return Path(given) if given else Path(__file__).resolve().parents[2] / ".system"
+	return Path(given) if given else Path(__file__).resolve().parents[1] / ".system"
 
 
 def redirected() -> bool:

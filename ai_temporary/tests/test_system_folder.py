@@ -17,8 +17,8 @@ from dungeon_model_master import system_folder
 from dungeon_model_master.gui import preferences, qt_dialogs
 
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src/dungeon_model_master"
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "dungeon_model_master"
 WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="Windows のレジストリを使う")
 
 

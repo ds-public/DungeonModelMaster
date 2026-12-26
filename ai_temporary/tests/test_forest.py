@@ -20,7 +20,7 @@ from test_shape import make, open_edges, ready, volume  # noqa: F401
 
 S = "stone_ruins"
 T = f"{S}/textures/leafy"
-PROJECT = Path(__file__).resolve().parent.parent
+PROJECT = Path(__file__).resolve().parents[2]
 
 
 def picture(path, size=(120, 80), kind="PNG", color=(40, 160, 60), clear=True):

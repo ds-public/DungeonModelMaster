@@ -32,7 +32,7 @@ LIMIT, RECENT, AUTO = 10, "recentProjects", "autoOpen"
 PATH, PARTS, FOUND = (Qt.ItemDataRole.UserRole + i for i in range(3))
 MORE, MORE_WIDTH = "⋯", 34
 MEMO_LINES = 15
-HOME = Path(__file__).resolve().parents[3]		# ツールのフォルダ。見本のプロジェクトを兼ねる
+HOME = Path(__file__).resolve().parents[2]		# ツールのフォルダ。見本のプロジェクトを兼ねる
 FILTER = f"DungeonModelMaster のプロジェクト (*{about.SUFFIX} {SET})"
 ERRORS = (ToolError, OSError)
 

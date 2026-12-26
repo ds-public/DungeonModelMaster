@@ -14,8 +14,8 @@ from dungeon_model_master.assets.store import Target, parse_target
 from dungeon_model_master.errors import ToolError
 
 S = "stone_ruins"
-PROJECT = Path(__file__).resolve().parent.parent
-SOURCES = os.pathsep.join(str(PROJECT / p) for p in ("src", "packages/dungeon_kit"))
+PROJECT = Path(__file__).resolve().parents[2]
+SOURCES = os.pathsep.join(str(PROJECT / p) for p in (".", "packages/dungeon_kit"))
 
 
 def codes(results, target):

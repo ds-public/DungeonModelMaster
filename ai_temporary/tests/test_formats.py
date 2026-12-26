@@ -13,7 +13,7 @@ from dungeon_model_master.assets import fields, formats, jsonio
 from dungeon_model_master.assets.store import Target, check
 from dungeon_model_master.errors import ToolError
 
-DOCUMENTS = Path(__file__).resolve().parent.parent / "Documents"
+DOCUMENTS = Path(__file__).resolve().parents[2] / "documents"
 S = "stone_ruins"
 WALL = Target(S, "parts", "wall_arch")
 TEXTURE = Target(S, "textures", "wall_stone")

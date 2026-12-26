@@ -255,7 +255,7 @@ def test_model_round_trip(name):
 
 def test_every_sample_model_matches_fbx():
 	"""見本の全パーツで、JSON と FBX の頂点と面が一致する。"""
-	store = Store(Path(__file__).resolve().parent.parent)
+	store = Store(Path(__file__).resolve().parents[2])
 	count = 0
 	for name in store.names(S, "parts"):
 		target = Target(S, "parts", name)
@@ -472,7 +472,7 @@ def test_validate_reports_shape(dmm):
 
 
 def test_project_sample_shapes():
-	store = Store(Path(__file__).resolve().parent.parent)
+	store = Store(Path(__file__).resolve().parents[2])
 	for name in store.names(S, "parts"):
 		assert parts.check(store, Target(S, "parts", name)) == [], name
 

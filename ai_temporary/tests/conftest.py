@@ -7,7 +7,7 @@ import pytest
 from dungeon_model_master.assets.store import Store
 from dungeon_model_master.cli.main import main
 
-PROJECT = Path(__file__).resolve().parent.parent
+PROJECT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(scope="session", autouse=True)

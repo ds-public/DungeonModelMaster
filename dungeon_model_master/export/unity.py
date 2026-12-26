@@ -14,7 +14,7 @@ from ..errors import ToolError
 from ..shape import parts
 from . import MOVES, check_destination, delivery, digest_of, place, read_list
 
-SOURCE = Path(__file__).resolve().parents[3] / "unity"
+SOURCE = Path(__file__).resolve().parents[2] / "unity"
 # 原本のフォルダ → 利用先のフォルダ
 FOLDERS = {"Editor": "Scripts/Editor", "Verification": "Scripts/Verification", "Shaders": "Shaders"}
 LIST = "Verification/tools.json"
