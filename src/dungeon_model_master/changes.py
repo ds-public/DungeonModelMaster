@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 from . import export, work
-from .assets import history, jsonio, lock
+from .assets import about, history, jsonio, lock
 from .assets.store import Store, Target
 from .errors import ToolError
 from .texture import images
@@ -15,6 +15,7 @@ RELABEL = "名前とメモの変更"		# GUI で名前とメモだけを変えた
 
 def recorded(store, text, state, action):
 	"""action を実行し、(結果, 履歴の番号) を返す。番号は、変更がなければ None。"""
+	about.read(store.root)		# 管理ファイルが壊れていれば、何も変えずに止める
 	before = history.scan(store)
 	history.catch_up(store, before, work.now())
 	number = None
@@ -23,6 +24,8 @@ def recorded(store, text, state, action):
 	finally:
 		# 途中で失敗しても、済んだ変更は残す
 		number = history.record(store, before, history.scan(store), text, state, work.now())
+		if number:
+			about.write(store.root)		# 保存した日時を残す
 	return result, number
 
 

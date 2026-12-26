@@ -2,16 +2,18 @@
 
 import datetime
 import time
+from pathlib import Path
 
 from dungeon_kit.render import Renderer
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QColor, QPainter
 from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
 
+from ..assets import about
 from ..assets.store import Target
 from ..errors import ToolError
 from ..shape.parts import lively
-from . import placement, theme, tips
+from . import placement, start, theme, tips
 from .canvas import DungeonCanvas, PartCanvas, TextureCanvas
 from .panels import AssetList, HistoryPanel, LabelBar, LightPanel, MapPanel, scroll
 from .session import BACKUPS
@@ -300,6 +302,7 @@ class MainWindow(QMainWindow):
 	def __init__(self, session):
 		super().__init__()
 		self.session, self.handing = session, None
+		self.next_root = None		# 閉じた後に、入口が開くプロジェクト
 		self.renderer = Renderer((64, 64))
 		self.setWindowTitle("DungeonModelMaster")
 		self.dungeon, self.asset = DungeonCanvas(session, self.renderer), AssetView(session, self.renderer)
@@ -366,10 +369,25 @@ class MainWindow(QMainWindow):
 
 	def _mark(self):
 		"""未保存の変更の有無を示す。"""
-		dirty = self.session.dirty
-		self.setWindowTitle("DungeonModelMaster" + ("（未保存の変更あり）" if dirty else ""))
+		dirty, root = self.session.dirty, self.session.disk.root
+		try:
+			name = about.name(root)
+		except ToolError:
+			name = root.name		# 管理ファイルが壊れていても、確認はできる
+		self.setWindowTitle(name + ("（未保存の変更あり）" if dirty else "") + " - DungeonModelMaster")
 		self.keep.setEnabled(dirty)
 		self.drop.setEnabled(dirty)
+
+	def open_project(self):
+		"""一覧から選ぶか、新しく作る。今の画面を閉じられたら、入口が、選んだものを開く。"""
+		root = self.session.disk.root
+		folder = start.choose(self, opened=root)
+		# 開いているプロジェクトの名前も、一覧で変えられる
+		self._mark()
+		if folder and Path(folder) != root:
+			self.next_root = folder
+			if not self.close():
+				self.next_root = None
 
 	def _drop(self):
 		self.asset.labels.commit()
@@ -378,6 +396,8 @@ class MainWindow(QMainWindow):
 
 	def _menus(self):
 		menu = self.menuBar().addMenu("ファイル")
+		menu.addAction("プロジェクトを開く…", self.open_project)
+		menu.addSeparator()
 		self.keep = menu.addAction("保存", self.save)
 		self.keep.setShortcut("Ctrl+S")
 		self.drop = menu.addAction("未保存の変更を破棄…", self._drop)

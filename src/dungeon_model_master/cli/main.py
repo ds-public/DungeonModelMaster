@@ -11,7 +11,7 @@ from dungeon_kit import particle
 from dungeon_kit.render import Renderer
 
 from .. import __version__, changes, compare, export, preview, renders, work
-from ..assets import editing, formats, history, jsonio, links, lock
+from ..assets import about, editing, formats, history, jsonio, links, lock
 from ..assets.store import Store, parse_target, slots
 from ..errors import ToolError
 from ..export import unity
@@ -40,6 +40,9 @@ def build_parser():
 
 	p = add("capabilities", run_capabilities, "使えるコマンド、項目の範囲と既定値")
 	p.add_argument("format", nargs="?", choices=["sets", *formats.KINDS, "edits"], help="1 つの形式だけを返す")
+	p = add("project", run_project, "プロジェクトの名前と説明。指定した項目だけを変え、履歴には残さない")
+	p.add_argument("--name")
+	p.add_argument("--memo", help="空の文字で消す")
 	p = add("list", run_list, "アセットの一覧")
 	p.add_argument("set", nargs="?")
 	p = add("show", run_show, "内容、既定値を補った値、参照")
@@ -240,6 +243,18 @@ def run_capabilities(args, store):
 	if args.format:
 		data["formats"] = {args.format: data["formats"][args.format]}
 	return 0, data, [json.dumps(data, ensure_ascii=False, indent=2)], []
+
+
+def run_project(args, store):
+	values = {k: getattr(args, k) for k in ("name", "memo") if getattr(args, k) is not None}
+	if "name" in values and (found := about.name_problem(values["name"])):
+		raise ToolError("format_invalid", found)
+	if values:
+		with lock.exclusive(store.root):
+			about.write(store.root, **values)
+	found = about.read(store.root)
+	data = {"name": about.name(store.root), "memo": found.get("memo", ""), "savedAt": found.get("savedAt"), "folder": str(store.root)}
+	return 0, data, [data["name"], *data["memo"].splitlines(), data["folder"]], []
 
 
 def run_list(args, store):
