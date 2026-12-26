@@ -6,7 +6,7 @@ import math
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
-	QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+	QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
 	QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -18,8 +18,14 @@ from . import theme, tips
 from .canvas import thumbnail
 from .qt_dialogs import ColorDialog
 from .session import LABELED
+from .stage import Flow
 
 KIND_NAMES = {"parts": "パーツ", "textures": "テクスチャ", "animations": "アニメーション", "particles": "パーティクル"}
+# パーツの種類のタブ → 含める種類。どの種類も、どれか 1 つに入れる
+GROUPS = {
+	"すべて": formats.PART_KINDS, "壁": ("wall", "doorWall", "door", "openingArch"), "床": ("floor", "floorSide", "decal"), "天井": ("ceiling",), "柱": ("pillar",),
+	"階段": ("stairsUp", "stairsDown"), "置物": ("object",),
+}
 TIMES = {"custom": "カスタム", "morning": "朝", "day": "昼", "evening": "夕", "night": "夜"}
 LABELS = Qt.ItemDataRole.UserRole + 4		# 一覧の項目に持たせる、[表示用の名前, メモ]
 UNSEEN = Qt.ItemDataRole.UserRole + 5		# 一覧の項目に「更新」の印が付いているか
@@ -29,6 +35,28 @@ SLOT_OF = {"wall": "walls", "doorWall": "doorWall", "door": "door", "pillar": "p
 def _labels(target, value):
 	"""[表示用の名前, メモ]。名前とメモを持たない種類なら、どちらも空。"""
 	return [value.get(k, "") if target.kind in LABELED else "" for k in formats.LABELS]
+
+
+class GroupTabs(QWidget):
+	"""パーツを種類で絞り込むタブ。幅が足りなければ折り返す。"""
+
+	changed = Signal()
+
+	def __init__(self):
+		super().__init__()
+		self.group, self.buttons = QButtonGroup(self), {}
+		line = Flow(self, 0)
+		line.setContentsMargins(0, 0, 0, 0)
+		for text in GROUPS:
+			button = self.buttons[text] = QPushButton(text, checkable=True, focusPolicy=Qt.FocusPolicy.NoFocus)
+			self.group.addButton(button)
+			line.addWidget(button)
+		self.buttons["すべて"].setChecked(True)
+		theme.paint(self, "QPushButton {{ border: 1px solid palette(mid); padding: 4px 6px; background: palette(button); }} QPushButton:hover {{ background: palette(midlight); }} QPushButton:checked {{ background: palette(highlight); color: palette(highlighted-text); }}")
+		self.group.buttonToggled.connect(lambda _, on: on and self.changed.emit())
+
+	def kinds(self):
+		return GROUPS[self.group.checkedButton().text()]
 
 
 class AssetList(QWidget):
@@ -58,6 +86,8 @@ class AssetList(QWidget):
 		for key, text in KIND_NAMES.items():
 			self.kind.addItem(text, key)
 		self.kind.currentIndexChanged.connect(self.filter)
+		self.groups = GroupTabs()
+		self.groups.changed.connect(self.filter)
 		self.search = QLineEdit(placeholderText="名前、説明、メモで検索", clearButtonEnabled=True)
 		self.search.textChanged.connect(self.filter)
 		self.items = QListWidget(iconSize=QSize(56, 56), uniformItemSizes=True)
@@ -69,9 +99,9 @@ class AssetList(QWidget):
 		box = QVBoxLayout(self)
 		box.setContentsMargins(6, 6, 6, 6)
 		box.addLayout(top)
-		for w in (self.guide, self.kind, self.search, self.items, self.see, self.join):
+		for w in (self.guide, self.kind, self.groups, self.search, self.items, self.see, self.join):
 			box.addWidget(w)
-		tips.describe(self, tips.SEE, fields=tips.ASSETS)
+		tips.describe(self, {**tips.SEE, **tips.GROUPS}, fields=tips.ASSETS)
 		tips.watch(self.sets.view())
 		tips.put(self.search.findChild(QToolButton), tips.CLEAR)
 		# 縮小画像は、操作を止めないよう 1 つずつ作る
@@ -191,10 +221,13 @@ class AssetList(QWidget):
 
 	def filter(self):
 		kind, words = self.kind.currentData(), self.search.text().lower().split()
+		# タブは、パーツだけを表示しているときに使う
+		self.groups.setVisible(kind == "parts")
+		kinds = self.groups.kinds() if kind == "parts" else None
 		for item in self._each():
 			target = parse_target(item.data(Qt.ItemDataRole.UserRole))
 			text = " ".join((target.name, item.data(Qt.ItemDataRole.UserRole + 1), *item.data(LABELS))).lower()
-			item.setHidden(bool(kind and target.kind != kind) or not all(w in text for w in words))
+			item.setHidden(bool(kind and target.kind != kind) or bool(kinds and item.data(Qt.ItemDataRole.UserRole + 3) not in kinds) or not all(w in text for w in words))
 		self._show_see()
 
 	def _choose(self, item, _=None):

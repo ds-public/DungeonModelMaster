@@ -20,7 +20,7 @@ from dungeon_model_master import backup, changes, preview, work  # noqa: E402
 from dungeon_model_master.assets import jsonio  # noqa: E402
 from dungeon_model_master.assets.store import parse_target  # noqa: E402
 from dungeon_model_master.errors import ToolError  # noqa: E402
-from dungeon_model_master.gui import placement, window as windows  # noqa: E402
+from dungeon_model_master.gui import panels, placement, window as windows  # noqa: E402
 from dungeon_model_master.gui.__main__ import chosen  # noqa: E402
 from dungeon_model_master.gui.session import Session  # noqa: E402
 
@@ -437,6 +437,39 @@ def test_list(gui):
 	items.search.clear()
 	items.kind.setCurrentIndex(items.kind.findData("animations"))
 	assert len([i for i in items._each() if not i.isHidden()]) == 8
+
+
+def test_part_groups(gui):
+	"""「パーツ」のときだけ、種類のタブで絞り込める。どのパーツも、「すべて」のほかの 1 つだけに入る。"""
+	items, tabs = gui.assets, gui.assets.groups
+	def shown():
+		return {i.text().split()[0] for i in items._each() if not i.isHidden()}
+	assert list(tabs.buttons) == ["すべて", "壁", "床", "天井", "柱", "階段", "置物"] and not tabs.isVisible()
+	assert sorted(k for text, kinds in panels.GROUPS.items() if text != "すべて" for k in kinds) == sorted(panels.formats.PART_KINDS)
+	items.kind.setCurrentIndex(items.kind.findData("parts"))
+	every = shown()
+	assert tabs.isVisible() and tabs.buttons["すべて"].isChecked()
+	found = {}
+	for text in list(tabs.buttons)[1:]:
+		tabs.buttons[text].click()
+		found[text] = shown()
+	assert set().union(*found.values()) == every and sum(map(len, found.values())) == len(every) and all(found.values())
+	assert found["柱"] == {"pillar", "pillar_stream"} and {"door_double", "wall_stone"} & found["壁"] and "decal_rune" in found["床"]
+	# 検索と組み合わせ、種類を切り替えても、タブを覚えている
+	tabs.buttons["柱"].click()
+	items.search.setText("stream")
+	assert shown() == {"pillar_stream"}
+	items.search.clear()
+	items.kind.setCurrentIndex(items.kind.findData("textures"))
+	assert not tabs.isVisible() and len(shown()) > 2
+	items.kind.setCurrentIndex(items.kind.findData("parts"))
+	items.reload()
+	assert tabs.isVisible() and shown() == found["柱"]
+	# 狭いと折り返し、広いと 1 行になる
+	flow = tabs.layout()
+	wide = sum(b.sizeHint().width() for b in tabs.buttons.values())
+	assert flow.heightForWidth(wide) < flow.heightForWidth(wide - 1) < flow.heightForWidth(wide // 3)
+	assert all(b.geometry().right() < tabs.width() and b.geometry().bottom() < tabs.height() for b in tabs.buttons.values())
 
 
 def test_see_button_follows_the_visible_list(gui):
