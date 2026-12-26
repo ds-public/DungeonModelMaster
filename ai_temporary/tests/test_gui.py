@@ -189,6 +189,88 @@ def test_look(gui):
 	assert canvas.back == 0 and gui.closeness.text() == "倍率 100%"
 
 
+def test_time_and_distance(gui):
+	"""上の欄の時間帯と表示距離は、右の設定と連動し、表示設定に残る。"""
+	s = gui.session
+	assert gui.auto.isChecked() and not gui.distance.isEnabled() and gui.distance.value() == 27 and gui.meters.text() == "27 m"
+	# フォグと時間帯の値に付いていく
+	s.set("fog.end", 40)
+	assert gui.distance.value() == 40 and s.view.get("distance") is None
+	gui.clock.setCurrentIndex(gui.clock.findData("night"))
+	gui.clock.activated.emit(gui.clock.currentIndex())
+	assert s.view["time"] == "night" and gui.lights.loaders["time"][0].currentData() == "night" and gui.distance.value() == 24
+	gui.lights.loaders["time"][0].setCurrentIndex(0)
+	assert gui.clock.currentData() == "custom" and gui.distance.value() == 40
+	s.set("fog.on", False)
+	assert gui.meters.text() == "制限なし" and gui.distance.value() == 60
+	gui.auto.click()
+	assert gui.distance.isEnabled() and s.view["distance"] == 60
+	gui.distance.setValue(15)
+	assert s.view["distance"] == 15 and gui.meters.text() == "15 m"
+	s.remember()
+	assert preview.current_view(s.store)["distance"] == 15
+	gui.auto.click()
+	assert s.view.get("distance") is None and not gui.distance.isEnabled()
+	s.remember()
+	assert "distance" not in preview.current_view(s.store)
+
+
+def test_distance_hides_far_things(gui):
+	"""フォグがあれば表示距離で色が付ききり、なければ、その先を描かない。"""
+	view = preview.check_view({"distance": 12}, "")
+	light = preview.lighting(view, *np.eye(3), np.zeros(3))[0]
+	assert light.fog[1] == 12 and abs(light.fog[0] - 5 * 12 / 27) < 1e-9
+	canvas = gui.dungeon
+	scene = preview.Scene(gui.session.store, S, canvas.renderer)
+	canvas.renderer.resize((320, 240))
+	def draw(**change):
+		return np.asarray(scene.draw(preview.check_view({"fog": {"on": False}, "ambient": {"power": 3}, **change}, "")), float)
+	near, far, free = draw(distance=10), draw(distance=60), draw()
+	assert np.abs(far - free).max() <= 1
+	# 正面の奥は消え、手前の壁は変わらない
+	assert near[110:130, 150:170].max() == 0 and far[110:130, 150:170].max() > 0
+	assert np.abs(near[:, :15] - far[:, :15]).max() <= 1
+
+
+def test_aspect(gui, monkeypatch):
+	"""「全体表示」を外すと、決めた縦横比で中央に描く。"""
+	s, canvas, stage = gui.session, gui.dungeon, gui.stage
+	gui.tabs.setCurrentIndex(1)
+	QTest.qWait(20)
+	assert gui.whole.isChecked() and canvas.geometry() == stage.rect()
+	def decide(wide, tall, angle, button="決定"):
+		def run(dialog):
+			dialog.wide.setValue(wide)
+			dialog.tall.setValue(tall)
+			dialog.angle.setValue(angle)
+			next(b for b in dialog.findChildren(QPushButton) if b.text() == button).click()
+		monkeypatch.setattr(windows.PreviewDialog, "exec", run)
+		next(b for b in gui.findChildren(QPushButton) if b.text() == "設定…").click()
+	decide(400, 400, 75, "やめる")
+	assert s.view["screen"]["size"] == [1920, 1080] and s.view["camera"]["fov"] == 60
+	decide(400, 400, 75.5)
+	assert s.view["screen"]["size"] == [400, 400] and s.view["camera"]["fov"] == 75.5 and gui.maps.loaders["camera.fov"][0].value() == 75.5
+	assert canvas.geometry() == stage.rect()
+	gui.whole.click()
+	assert not s.view["screen"]["whole"] and canvas.width() == canvas.height() == min(stage.width(), stage.height())
+	assert abs(canvas.geometry().center().x() - stage.rect().center().x()) <= 1
+	decide(400, 100, 60)
+	assert canvas.width() == stage.width() and abs(canvas.height() - stage.width() / 4) <= 1
+	# 拡大しても、100% の大きさは変わらない
+	size = canvas.size()
+	canvas.magnify(3.0)
+	assert canvas.canvas == size and stage.down.isVisible()
+	canvas.recover()
+	# 比較中は、1 枚ごとに縦横比を保つ
+	monkeypatch.setattr(s, "stores", lambda: [s.store, s.store])
+	stage.arrange()
+	w, h = canvas.pane()
+	assert abs(w / h - 4) < 0.1 and canvas.width() <= stage.width()
+	monkeypatch.undo()
+	gui.whole.click()
+	assert canvas.geometry() == stage.rect()
+
+
 def test_zoom_keeps_composition(gui):
 	"""拡大した絵は、全体の絵の同じ部分と同じ構図になる。後退すると、絵が変わる。"""
 	canvas = gui.dungeon

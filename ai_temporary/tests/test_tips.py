@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QEnterEvent, QHelpEvent, QHoverEvent, QImage, 
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QStyle  # noqa: E402
 
+from dungeon_model_master.gui.panels import PreviewDialog  # noqa: E402
 from dungeon_model_master.gui import start, theme, tips  # noqa: E402
 from dungeon_model_master.gui.tips import Tips  # noqa: E402
 
@@ -56,6 +57,7 @@ def button(root, text):
 def test_everything_is_described(gui):  # noqa: F811
 	"""操作できるすべての部品とメニューの項目に、説明がある。"""
 	assert tips.missing(gui) == [] and tips.missing(start.Start([str(gui.session.disk.root)], gui)) == []
+	assert tips.missing(PreviewDialog(gui.session, gui)) == []
 	assert all(t.tabBar().tabToolTip(i) for t in (gui.tabs, gui.settings) for i in range(t.count()))
 	for menu in (a.menu() for a in gui.menuBar().actions()):
 		assert [a.text() for a in menu.actions() if not a.isSeparator() and not tips.action_message(a)] == []

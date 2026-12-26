@@ -5,10 +5,11 @@ import time
 from pathlib import Path
 
 from dungeon_kit.render import Renderer
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QColor, QPainter
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
 
+from .. import preview
 from ..assets import about
 from ..assets.store import Target
 from ..errors import ToolError
@@ -16,9 +17,9 @@ from ..shape.parts import lively
 from . import placement, start, theme, tips
 from .canvas import DungeonCanvas, PartCanvas, TextureCanvas
 from .controls import ControlDialog
-from .panels import AssetList, HistoryDialog, LabelBar, LightPanel, MapPanel, scroll
+from .panels import AssetList, HistoryDialog, LabelBar, LightPanel, MapPanel, PreviewDialog, TIMES, scroll
 from .session import BACKUPS
-from .stage import Stage
+from .stage import Flow, Stage
 from .tips import Tips
 
 STALE = 600
@@ -429,7 +430,8 @@ class MainWindow(QMainWindow):
 		"""部品とメニューに説明を付ける。左右の領域の中身は、それぞれが付ける。"""
 		tips.describe(self, tips.WINDOW)
 		tips.put(self.tips_box, tips.SWITCH)
-		tips.put(self.closeness, tips.CLOSENESS)
+		for w, text in ((self.closeness, tips.CLOSENESS), (self.whole, tips.WHOLE), (self.clock, tips.CLOCK), (self.distance, tips.DISTANCE)):
+			tips.put(w, text)
 		tips.describe_tabs(self.tabs.tabBar(), tips.TABS)
 		tips.describe_tabs(self.settings.tabBar(), tips.PAGES)
 		for i in range(1, self.split.count()):
@@ -474,16 +476,39 @@ class MainWindow(QMainWindow):
 		box = QVBoxLayout(page)
 		box.setContentsMargins(0, 0, 0, 0)
 		box.setSpacing(0)
-		line = QHBoxLayout()
-		line.setContentsMargins(8, 5, 8, 5)
-		self.closeness = QLabel("")
+		bar = QWidget()
+		line = Flow(bar)
+		line.setContentsMargins(8, 4, 8, 4)
+		self.closeness = QLabel("倍率 1000%")
+		# 桁が増えても、右の部品を動かさない
+		self.closeness.setMinimumWidth(self.closeness.sizeHint().width())
 		self.dungeon.zoomed.connect(self._closeness)
 		self._closeness()
-		line.addWidget(self.closeness, 1)
+		self.whole = QCheckBox("全体表示")
+		self.whole.toggled.connect(lambda on: self.session.set("screen.whole", on))
+		self.clock = QComboBox()
+		for key, text in TIMES.items():
+			self.clock.addItem(text, key)
+		self.clock.activated.connect(lambda _: self.session.set("time", self.clock.currentData()))
+		self.auto = QCheckBox("表示距離をフォグに合わせる")
+		self.auto.toggled.connect(lambda on: self.session.set("distance", None if on else self.distance.value()))
+		self.distance, self.meters = QSlider(Qt.Orientation.Horizontal, minimum=preview.NEAR, maximum=preview.FAR), QLabel("制限なし")
+		self.distance.setMinimumWidth(110)
+		self.distance.valueChanged.connect(lambda v: self.session.set("distance", v))
+		self.meters.setMinimumWidth(self.meters.sizeHint().width())
+		reach = QWidget()
+		row = QHBoxLayout(reach)
+		row.setContentsMargins(0, 0, 0, 0)
+		row.addWidget(self.distance)
+		row.addWidget(self.meters)
 		instant = QCheckBox("瞬時に動く")
 		instant.toggled.connect(lambda v: setattr(self.dungeon, "instant", v))
-		line.addWidget(instant)
-		box.addLayout(line)
+		for w in (self.closeness, self.whole, QPushButton("設定…", clicked=lambda: PreviewDialog(self.session, self).exec()), self.clock, self.auto, reach, instant):
+			line.addWidget(w)
+		for w in (*bar.findChildren(QAbstractButton), self.clock, self.distance):
+			# 押した後も、歩くキーが効くようにする
+			w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+		box.addWidget(bar)
 		self.stage = Stage(self.dungeon)
 		box.addWidget(self.stage, 1)
 		line = QHBoxLayout()
@@ -491,12 +516,27 @@ class MainWindow(QMainWindow):
 		self.halt = QCheckBox("アニメーション停止")
 		self.halt.toggled.connect(self.dungeon.set_paused)
 		for w in (self.halt, QPushButton("プレビューの操作方法", clicked=self.show_controls)):
-			# 押した後も、歩くキーが効くようにする
 			w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 			line.addWidget(w)
 		line.addStretch(1)
 		box.addLayout(line)
+		self._show_view()
 		return page
+
+	def _show_view(self):
+		"""プレビューの上の欄を、表示設定に合わせる。"""
+		view = self.session.view
+		screen, distance, fog = view["screen"], view.get("distance"), preview.fog_reach(view)
+		value = distance or fog or preview.FAR
+		blockers = [QSignalBlocker(w) for w in (self.whole, self.clock, self.auto, self.distance)]
+		self.whole.setChecked(screen["whole"])
+		self.clock.setCurrentIndex(self.clock.findData(view["time"]))
+		self.auto.setChecked(distance is None)
+		self.distance.setValue(round(value))
+		del blockers
+		self.distance.setEnabled(distance is not None)
+		self.meters.setText(f"{round(value)} m" if distance or fog else "制限なし")
+		self.stage.keep(None if screen["whole"] else screen["size"])
 
 	def _closeness(self):
 		view = self.dungeon
@@ -538,6 +578,8 @@ class MainWindow(QMainWindow):
 		self.tabs.setCurrentIndex(1)
 
 	def _changed(self, path):
+		if path.split(".")[0] in ("", "screen", "time", "distance", "fog"):
+			self._show_view()
 		if path != "display":
 			if path in ("", "map"):
 				self.dungeon.stop()
@@ -548,6 +590,8 @@ class MainWindow(QMainWindow):
 		self.banner.setVisible(value is not None)
 		if value:
 			self.banner_text.setText(f"比較中: {value.label}")
+		# 並べる枚数で、縦横比を保つ四角が変わる
+		self.stage.arrange()
 		self.dungeon.reload()
 
 	def _status(self, canvas, text):

@@ -1,11 +1,12 @@
 """左の一覧と、右の設定。"""
 
 import datetime
+import math
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
-	QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+	QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
 	QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -19,6 +20,7 @@ from .qt_dialogs import ColorDialog
 from .session import LABELED
 
 KIND_NAMES = {"parts": "パーツ", "textures": "テクスチャ", "animations": "アニメーション", "particles": "パーティクル"}
+TIMES = {"custom": "カスタム", "morning": "朝", "day": "昼", "evening": "夕", "night": "夜"}
 LABELS = Qt.ItemDataRole.UserRole + 4		# 一覧の項目に持たせる、[表示用の名前, メモ]
 UNSEEN = Qt.ItemDataRole.UserRole + 5		# 一覧の項目に「更新」の印が付いているか
 SLOT_OF = {"wall": "walls", "doorWall": "doorWall", "door": "door", "pillar": "pillar", "openingArch": "openingArch", "floor": "floor", "ceiling": "ceiling", "object": "objects", "stairsUp": "stairsUp", "stairsDown": "stairsDown", "decal": "decal"}
@@ -355,7 +357,7 @@ class LightPanel(Form):
 	def __init__(self, session):
 		super().__init__(session)
 		self.section("時間帯")
-		self.choice("time", "時間帯", {"custom": "カスタム（下の設定のまま）", "morning": "朝", "day": "昼", "evening": "夕", "night": "夜"})
+		self.choice("time", "時間帯", {**TIMES, "custom": "カスタム（下の設定のまま）"})
 		self.section("光源")
 		self.check("light.on", "点灯")
 		self.choice("light.kind", "種類", {"point": "ポイント", "spot": "スポット"})
@@ -478,7 +480,7 @@ class MapPanel(Form):
 		self.section("視点")
 		self.number("camera.height", "高さ", 0.2, 10, 0.1, 2, " m")
 		self.number("camera.back", "後ろへ下げる", 0, 2.2, 0.1, 2, " m")
-		self.number("camera.fov", "視野", 20, 110, 1, 0, " 度")
+		self.number("camera.fov", "視野", 20, 110, 1, 1, " 度")
 		self.box.addStretch()
 		tips.describe(self, tips.USE_RESET, fields={"walls": tips.WALLS, "objects": tips.OBJECTS})
 		session.reloaded.connect(self.fill)
@@ -657,3 +659,54 @@ class HistoryDialog(QDialog):
 		self.show()
 		self.raise_()
 		self.activateWindow()
+
+
+class PreviewDialog(QDialog):
+	"""プレビューの縦横比と、カメラの縦の画角。
+
+	手順の参考: DungeonFloorMaster dungeon_floor_master/gui/dialogs.py の PreviewDialog
+	コミット: c13a12866c569982e6ba43c658326624b6e9e94d
+	変更点: 値は、プロジェクトの設定ではなく、画面の表示設定に残す。
+	"""
+
+	def __init__(self, session, parent):
+		super().__init__(parent)
+		self.session = session
+		self.setWindowTitle("プレビューの設定")
+		low, high = preview.SIZES
+		self.wide, self.tall = (QSpinBox(minimum=low, maximum=high, suffix=" px") for _ in range(2))
+		self.angle = QDoubleSpinBox(minimum=20, maximum=110, decimals=1, suffix=" 度")
+		self.ratio = QLabel("")
+		form = QFormLayout(self)
+		for text, w in (("幅", self.wide), ("高さ", self.tall), ("縦横比", self.ratio), ("カメラの縦の画角", self.angle)):
+			form.addRow(text, w)
+		note = QLabel("幅と高さは、「全体表示」を外したときの縦横比に使います。画角は、どちらの表示にも効き、「外観設定」の「視野」と同じものです。", wordWrap=True)
+		theme.paint(note, "color: {weak};")
+		form.addRow(note)
+		box = QDialogButtonBox()
+		for text, role, run in (("決定", QDialogButtonBox.ButtonRole.AcceptRole, self.accept), ("やめる", QDialogButtonBox.ButtonRole.RejectRole, self.reject), ("既定の値", QDialogButtonBox.ButtonRole.ResetRole, self._reset)):
+			box.addButton(text, role).clicked.connect(run)
+		form.addRow(box)
+		tips.describe(self, tips.PREVIEW, fields=tips.PREVIEW_FIELDS)
+		for w in (self.wide, self.tall):
+			w.valueChanged.connect(self._ratio)
+		self._show(session.view)
+		self._ratio()
+
+	def _show(self, view):
+		self.wide.setValue(view["screen"]["size"][0])
+		self.tall.setValue(view["screen"]["size"][1])
+		self.angle.setValue(view["camera"]["fov"])
+
+	def _reset(self):
+		self._show(preview.VIEW.fill({}))
+
+	def _ratio(self):
+		w, h = self.wide.value(), self.tall.value()
+		part = math.gcd(w, h)
+		self.ratio.setText(f"{w // part}:{h // part}（{w / h:.3f}）")
+
+	def accept(self):
+		self.session.set("screen.size", [self.wide.value(), self.tall.value()])
+		self.session.set("camera.fov", round(self.angle.value(), 1))
+		super().accept()

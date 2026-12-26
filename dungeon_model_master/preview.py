@@ -87,6 +87,9 @@ ASSIGN = {
 	**formats.DECOR,
 	**formats.PARTICLES,
 }
+# 表示距離の範囲（m）と、想定する画面の幅と高さの範囲（画素）
+NEAR, FAR = 10, 60
+SIZES = (16, 16384)
 VIEW = Record({
 	"type": Choice(["dungeonView"], "dungeonView"),
 	"formatVersion": Choice([1], 1),
@@ -102,6 +105,11 @@ VIEW = Record({
 		"back": number(1.6, 0, 2.2, "マスの中央から後ろへ下げる距離（m）"),
 		"fov": number(60, 20, 110, "縦の視野（度）"),
 	}),
+	"screen": record({
+		"whole": Flag(True, "GUI で、表示範囲いっぱいに描く。false なら、size の縦横比で中央に描く"),
+		"size": Sequence(integer(low=SIZES[0], high=SIZES[1]), 2, 2, [1920, 1080], "想定する画面の幅と高さ（画素）。縦横比に使う"),
+	}),
+	"distance": number(formats.OMIT, NEAR, FAR, "見える距離（m）。フォグは、ここで完全に色が付く。省略時は、フォグの設定に合わせる"),
 	"openDoors": Sequence(Text(), 0, 256, [], "開いている扉。列,行,方角 で表す"),
 	"use": record(ASSIGN, "割り当て。省略した枠はセットの初期割り当てを使う"),
 	"layout": record({
@@ -193,26 +201,27 @@ def _rgb(text, power=1.0):
 class Lens(Camera):
 	"""画像の一部だけを、描く大きさいっぱいに写すカメラ。構図を変えずに、細部まで描くために使う。
 
-	fov は写す部分の画角、shift は全体の中央から見た写す部分の中央（視線の長さを 1 としたときの、右と上へのずれ）。
-	手順の参考: DungeonFloorMaster dungeon_floor_master/preview/scene.py（コミット c13a12866c569982e6ba43c658326624b6e9e94d）。変更なし。
+	far は、これより遠くを描かない距離。fov は写す部分の画角、shift は全体の中央から見た写す部分の中央（視線の長さを 1 としたときの、右と上へのずれ）。
+	手順の参考: DungeonFloorMaster dungeon_floor_master/preview/scene.py（コミット c13a12866c569982e6ba43c658326624b6e9e94d）。変更点: far を加えた。
 	"""
 
 	shift: tuple = (0.0, 0.0)
+	far: float = air.FAR
 
 	@classmethod
-	def of(cls, camera, part, aspect):
+	def of(cls, camera, part, aspect, far=air.FAR):
 		"""part は写す部分の (左, 上, 幅, 高さ)。画像の全体を 1 とする。aspect は全体の縦横比。"""
 		left, top, w, h = part
 		tall = math.tan(math.radians(camera.fov) / 2)
-		return cls(camera.eye, camera.look, math.degrees(2 * math.atan(tall * h)), ((2 * left + w - 1) * tall * aspect, (1 - 2 * top - h) * tall))
+		return cls(camera.eye, camera.look, math.degrees(2 * math.atan(tall * h)), ((2 * left + w - 1) * tall * aspect, (1 - 2 * top - h) * tall), far)
 
 	def axes(self):
 		"""空は、この視線を画面の中央として描かれる。"""
 		right, up, look = super().axes()
 		return right, up, look + right * self.shift[0] + up * self.shift[1]
 
-	def matrix(self, aspect, *planes):
-		out, tall = Camera(self.eye, self.look, self.fov).matrix(aspect, *planes), math.tan(math.radians(self.fov) / 2)
+	def matrix(self, aspect, near=0.05, far=None):
+		out, tall = Camera(self.eye, self.look, self.fov).matrix(aspect, near, far or self.far), math.tan(math.radians(self.fov) / 2)
 		out[0] -= out[3] * self.shift[0] / (tall * aspect)
 		out[1] -= out[3] * self.shift[1] / tall
 		return out
@@ -237,6 +246,12 @@ def has_ceiling(view):
 	return {"auto": MAPS[view["map"]].ceiling, "on": True, "off": False}[view["layout"]["ceiling"]]
 
 
+def fog_reach(view):
+	"""フォグの設定で決まる、見える距離（m）。時間帯の値も含める。フォグがなければ None。"""
+	fog = daytime.settings(view, daytime.chosen(view["time"]))["fog"]
+	return fog["end"] if fog["on"] else None
+
+
 def lighting(view, look, ahead, right, eye):
 	"""(光の設定, 背景の色, 空, 色味)。空は、背景の絵を使うなら sky の設定のまま返す。"""
 	view = {**view, **daytime.settings(view, daytime.chosen(view["time"]))}
@@ -248,7 +263,8 @@ def lighting(view, look, ahead, right, eye):
 	open_sky = not has_ceiling(view)
 	out.deep = DEEP
 	if fog["on"]:
-		out.fog, out.fog_color = (fog["start"], fog["end"]), _rgb(fog["color"])
+		end = view.get("distance") or fog["end"]
+		out.fog, out.fog_color = (fog["start"] * end / fog["end"], end), _rgb(fog["color"])
 	if open_sky:
 		out.sun = air.sun(view["sun"])
 	if open_sky and sky["kind"] == "sky":
@@ -546,7 +562,7 @@ class Scene:
 		at, look, ahead, right = viewpoint(*cell, yaw, pitch, self.cell["size"], camera["height"], camera["back"])
 		light, background, sky, tone = lighting(view, look, ahead, right, at)
 		if isinstance(sky, dict):
-			sky = air.sky(sky, light.fog_color, light.fog[1] if light.fog[1] < air.FAR else air.FAR, self._picture)
+			sky = air.sky(sky, light.fog_color, view.get("distance") or min(light.fog[1], air.FAR), self._picture)
 		# 視点に近いものから、計算できる数だけを使う
 		near = sorted(range(len(self.lights)), key=lambda i: np.linalg.norm(self.lights[i][0].matrix[:3, 3] - at))[:LAMPS]
 		for i in near:
@@ -565,8 +581,10 @@ class Scene:
 			action = self.opening(item.part)
 			groups += self._posed(item, motion.pose({**action, "loop": False}, action["duration"] * amounts[item.door]) if action else {}, pictures, layout["variants"], seen(self._look(item)))
 		lens = Camera(at - look * back, look, camera["fov"])
-		if part:
-			lens = Lens.of(lens, part, self.renderer.size[0] / self.renderer.size[1] * part[3] / part[2])
+		distance = view.get("distance")
+		if part or distance:
+			part = part or (0, 0, 1, 1)
+			lens = Lens.of(lens, part, self.renderer.size[0] / self.renderer.size[1] * part[3] / part[2], distance + back if distance else air.FAR)
 		return self.renderer.draw(groups, lens, light, background, view["texture"]["normal"], sky, sprites=self._sprites(time, sharp, light, seen), tone=tone, time=time, fields=self.fields)
 
 
