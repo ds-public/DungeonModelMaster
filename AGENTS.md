@@ -23,7 +23,7 @@
 - 準備: `setup.bat dev`。コマンド: `dmm.bat`（例: `./dmm.bat list`）。GUI: `dmm-gui.bat`（プロジェクトを選ぶ画面で始まる）。`dmm.bat` の対象は、`--root <フォルダ>` で指定しなければ見本の `Samples/DungeonModel` とする。
 - 試験: `.venv/Scripts/python.exe -m pytest -q`。変更したら全件を通す。
 - `Samples/DungeonModel/assets/` の内容は、ファイルを直接編集せず `dmm` で変更する。
-- 実装は `development` ブランチで行う。`master` への取り込みは、利用者の許可を得てから行う。
+- 実装は `main` ブランチで行う。
 
 ## フォルダ構成
 
