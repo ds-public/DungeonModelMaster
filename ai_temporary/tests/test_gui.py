@@ -382,6 +382,33 @@ def test_settings(gui):
 	preview.check_view({k: v for k, v in s.view.items()}, "x")
 
 
+def test_assignment_shows_names(gui, ready):
+	"""割り当ては表示用の名前で示し、識別名とメモを説明に出す。同じ名前でも、選んだものを割り当てる。"""
+	ready("work", "end")
+	s, maps, tip = gui.session, gui.maps, Qt.ItemDataRole.ToolTipRole
+	s.poll()
+	for name in ("door_double", "portcullis"):
+		assert s.relabel(parse_target(f"{S}/parts/{name}"), name="同じ扉", memo=f"{name} のメモ")
+	assert s.relabel(parse_target(f"{S}/parts/chest"), name="", memo="")
+	door = maps.combos["door"]
+	assert door.itemText(0) == "初期値（同じ扉）" and door.itemData(0, tip) == "id: door_double\ndoor_double のメモ"
+	at = door.findData("portcullis")
+	assert door.itemText(at) == "同じ扉" and door.itemData(at, tip) == "id: portcullis\nportcullis のメモ"
+	door.setCurrentIndex(at)
+	door.activated.emit(at)
+	assert s.view["use"]["door"] == "portcullis" and door.currentData() == "portcullis" and "id: portcullis" in door.toolTip()
+	assert maps.combos["fire"].itemText(0) == "初期値（松明の炎）"
+	assert maps.rates["wall_brick"][0].text() == "苔むしたレンガの壁" and "id: wall_brick" in maps.rates["wall_brick"][0].toolTip()
+	chest = next(i for i in (maps.objects.item(k) for k in range(maps.objects.count())) if i.data(Qt.ItemDataRole.UserRole) == "chest")
+	assert chest.text() == "chest" and chest.toolTip() == "id: chest"
+	barrel = maps.objects.item(0)
+	assert barrel.text() == "樽"
+	barrel.setCheckState(Qt.CheckState.Unchecked if barrel.checkState() == Qt.CheckState.Checked else Qt.CheckState.Checked)
+	QTest.qWait(30)
+	assert set(s.view["use"]["objects"]) <= {"barrel", "chest"}
+	s.discard()
+
+
 def test_assignment(gui):
 	s, maps = gui.session, gui.maps
 	check, rate = maps.rates["wall_brick"]

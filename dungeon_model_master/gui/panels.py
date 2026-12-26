@@ -543,10 +543,12 @@ class MapPanel(Form):
 		self.rows.addRow(self.walls)
 		self.combos = {}
 		for key, label in self.NAMES.items():
-			w = self.combos[key] = QComboBox()
+			# 長い名前は省いて示し、領域の幅に収める
+			w = self.combos[key] = QComboBox(sizeAdjustPolicy=QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon, minimumContentsLength=8)
 			w.activated.connect(lambda _, key=key, w=w: session.set(f"use.{key}", w.currentData()))
 			self.rows.addRow(label, w)
 			tips.put(w, tips.USE.format(label))
+			tips.watch(w.view())
 		self.rows.addRow("オブジェクト（使うもの）", None)
 		self.rows.addRow(self.objects)
 		self.objects.itemChanged.connect(self._objects)
@@ -564,18 +566,21 @@ class MapPanel(Form):
 		tips.describe(self, tips.USE_RESET, fields={"walls": tips.WALLS, "objects": tips.OBJECTS})
 		session.reloaded.connect(self.fill)
 		session.viewChanged.connect(lambda p: self.fill() if not p or p.startswith("use") else None)
+		session.relabeled.connect(lambda _: self.fill())
 		self.fill()
 
 	def fill(self):
-		"""セットのパーツに合わせて、選択肢を作り直す。"""
+		"""セットのパーツに合わせて、選択肢を作り直す。表示用の名前で示し、同じ名前を見分けられるよう、説明に識別名とメモを出す。"""
 		name, store = self.session.view["set"], self.session.store
-		kinds = {}
-		base = {}
+		kinds, base = {}, {}
+		self.titles, self.notes = {}, {}		# 識別名 → 表示用の名前、説明に出す文
 		try:
 			if name:
 				for part in store.names(name, "parts"):
-					kinds.setdefault(store.load(parse_target(f"{name}/parts/{part}"))["kind"], []).append(part)
+					kinds.setdefault(self._note(Target(name, "parts", part))["kind"], []).append(part)
 				kinds["particle"] = store.names(name, "particles")
+				for one in kinds["particle"]:
+					self._note(Target(name, "particles", one))
 				target = parse_target(name)
 				base = target.format.fill(store.load(target))["preview"]
 		except (ToolError, OSError) as e:
@@ -584,30 +589,52 @@ class MapPanel(Form):
 		use = self.session.view["use"]
 		for key, w in self.combos.items():
 			w.clear()
-			w.addItem(f"初期値（{base.get(key, 'なし')}）", None)
+			first = self._key(key, base.get(key))
+			w.addItem(f"初期値（{self.titles.get(first, base.get(key, 'なし'))}）", None)
+			w.setItemData(0, self.notes.get(first), Qt.ItemDataRole.ToolTipRole)
 			for part in kinds.get(self.KINDS.get(key, key), []):
-				w.addItem(part, part)
+				one = self._key(key, part)
+				w.addItem(self.titles[one], part)
+				w.setItemData(w.count() - 1, self.notes[one], Qt.ItemDataRole.ToolTipRole)
 			w.setCurrentIndex(max(0, w.findData(use.get(key))))
+			self._tell(w, tips.USE.format(self.NAMES[key]), w.currentData(Qt.ItemDataRole.ToolTipRole))
 		self._fill_walls(kinds.get("wall", []), use.get("walls", base.get("walls", [])))
 		self.objects.blockSignals(True)
 		self.objects.clear()
 		chosen = use.get("objects", base.get("objects", []))
 		for part in kinds.get("object", []):
-			item = QListWidgetItem(part)
+			item = QListWidgetItem(self.titles["parts", part])
+			item.setData(Qt.ItemDataRole.UserRole, part)
+			item.setToolTip(self.notes["parts", part])
 			item.setCheckState(Qt.CheckState.Checked if part in chosen else Qt.CheckState.Unchecked)
 			self.objects.addItem(item)
 		self.objects.blockSignals(False)
 		for w in (self.walls, self.objects):
 			w.setFixedHeight(min(190, 8 + sum(w.sizeHintForRow(i) for i in range(w.count()))))
 
+	def _note(self, target):
+		"""名前と説明の文を控え、内容を返す。"""
+		value = self.session.store.load(target)
+		title, memo = _labels(target, value)
+		self.titles[target.kind, target.name] = title or target.name
+		self.notes[target.kind, target.name] = f"id: {target.name}" + (f"\n{memo}" if memo else "")
+		return value
+
+	def _key(self, slot, name):
+		return "particles" if self.KINDS.get(slot) == "particle" else "parts", name
+
+	def _tell(self, widget, text, note):
+		widget.setToolTip(f"{text}\n{note}" if note else text)
+
 	def _fill_walls(self, names, chosen):
 		weights = {w["part"]: w.get("weight", 1) for w in chosen}
 		self.walls.clear()
 		self.rates = {}
 		for part in names:
-			row, check, rate = QWidget(), QCheckBox(part, checked=part in weights), QDoubleSpinBox(minimum=0.1, maximum=100, decimals=1, value=weights.get(part, 1), keyboardTracking=False)
+			row, check, rate = QWidget(), QCheckBox(self.titles["parts", part], checked=part in weights), QDoubleSpinBox(minimum=0.1, maximum=100, decimals=1, value=weights.get(part, 1), keyboardTracking=False)
 			rate.setFixedWidth(70)
 			tips.put(check, tips.WALL)
+			self._tell(check, tips.WALL, self.notes["parts", part])
 			tips.put(rate, tips.RATE)
 			line = QHBoxLayout(row)
 			line.setContentsMargins(4, 1, 4, 1)
@@ -631,7 +658,7 @@ class MapPanel(Form):
 
 	def _objects(self, _):
 		items = [self.objects.item(i) for i in range(self.objects.count())]
-		value = [i.text() for i in items if i.checkState() == Qt.CheckState.Checked]
+		value = [i.data(Qt.ItemDataRole.UserRole) for i in items if i.checkState() == Qt.CheckState.Checked]
 		QTimer.singleShot(0, lambda: self.session.set("use.objects", value))
 
 	def assign(self, text):
