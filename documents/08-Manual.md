@@ -99,7 +99,7 @@ Windows 11 と Python 3.15 が必要である。最初の 1 回だけ、プロ�
 | W、↑ / S、↓ | 前進 / 後退 |
 | A、← / D、→ | 左 / 右へ 90 度回る |
 | Q / E | 向きを変えずに、左 / 右へ移動 |
-| 閉じた扉の前で前進 | 扉を開ける。もう一度前進すると通る。離れると閉じる |
+| 閉じた扉の前で前進 | 扉を奥へ開ける。もう一度前進すると通る。離れると閉じる |
 | 右ドラッグ | 見回す。拡大しているときは、左ドラッグで見回す |
 | R | 正面に戻す |
 | ホイール | 拡大、縮小。100% から下へ回すと、カメラを後ろへ下げる |
@@ -153,7 +153,7 @@ Unity 6 と URP、Linear 色空間を対象とする。
 
 ### 扉を動かす
 
-`door_open`、`door_close`、`gate_open`、`gate_close` などの AnimationClip を、扉の Prefab の一番上に Animator を付けて再生する。Animator と Animator Controller は作られないため、ゲームに合う方法で用意する。`Scripts/Verification/DoorLoop.cs` が、Controller を使わずに再生する例になる。効果音などの合図は Animation Event として入っている。
+`door_open`、`door_close`、`gate_open`、`gate_close` などの AnimationClip を、扉の Prefab の一番上に Animator を付けて再生する。Animator と Animator Controller は作られないため、ゲームに合う方法で用意する。`door_open_back` と `door_close_back` は、扉の裏の側から開閉するときに使う。開ける人のいる側で選ぶと、扉は常に奥へ開く。`Scripts/Verification/DoorLoop.cs` が、Controller を使わずに再生する例になる。効果音などの合図は Animation Event として入っている。
 
 ### 再び取り込んだとき
 

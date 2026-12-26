@@ -54,7 +54,7 @@ def test_install(ready, root, game, tmp_path_factory):
 	assert ready("unity", S, "--to", str(game))[1]["data"]["placed"] == 0
 	assert catalog.load(game)["set"] == S
 	value = json.loads((game / unity.EXPECTED).read_text(encoding="utf-8"))
-	assert {(c["part"], c["name"]) for c in value["clips"]} == {(p, a) for p in ("door_double", "gate") for a in ("open", "close")} | {("grass", "sway")}
+	assert {(c["part"], c["name"]) for c in value["clips"]} == {(p, a) for p in ("door_double", "gate") for a in ("open", "close")} | {("door_double", "open_back"), ("door_double", "close_back"), ("grass", "sway")}
 	assert all(len(p["corners"]) == p["triangles"] * 3 * 15 for p in value["parts"])
 	names = {m["id"] for s in catalog.load(game)["materials"] for m in (s, *s["variants"])}
 	assert {m for layout in value["layouts"] for i in layout["items"] for m in i["materials"]} <= names
@@ -104,7 +104,7 @@ def check(converter, game, parts, actions, limit=0.2):
 	clips = json.loads(run.stdout)
 	assert {(c["part"], c["name"]) for c in clips} == set(actions)
 	# 名前が同じでも、パーツごとに別のファイルになる
-	assert {c["file"] for c in clips} == {"door_open", "door_close", "gate_open", "gate_close", "grass_sway"}
+	assert {c["file"] for c in clips} == {"door_open", "door_close", "door_open_back", "door_close_back", "gate_open", "gate_close", "grass_sway"}
 	for clip in clips:
 		action = actions[clip["part"], clip["name"]]
 		assert clip["length"] == pytest.approx(action["duration"]) and clip["loop"] == action["loop"] and clip["events"] == len(action["events"])

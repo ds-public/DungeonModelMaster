@@ -118,6 +118,29 @@ def test_door_opens_before_passing(gui):
 	assert (2, 3, "N") in canvas.swing and not canvas.swing[2, 3, "N"][0] and "2,3,N" not in s.view["openDoors"]
 
 
+def test_door_swings_away(gui):
+	"""裏の側から開けた扉は、逆向きに開き、閉じるまでその向きを保つ。"""
+	s, canvas, door = gui.session, gui.dungeon, (2, 3, "N")
+	gui.tabs.setCurrentIndex(1)
+	s.choose_map("doors")
+	s.view["camera"].update(cell=[2, 2], yaw=180)
+	canvas.grab()
+	key(canvas, Qt.Key.Key_W)
+	assert s.view["openDoors"] == ["2,2,S"] and canvas.swing[door][0]
+	wait(lambda: not canvas.swing)
+	canvas.grab()
+	scene, = canvas.scenes.values()
+	item = next(i for i in scene.doors if i.door == door)
+	assert scene.side(item, (2, 2)) == -1 and scene.side(item, (2, 3)) == 1
+	names = [scene.opening(item.part, back)["name"] for back in (False, True)]
+	assert names == ["door_open", "door_open_back"] and scene.opening("gate", True)["name"] == "gate_open"
+	key(canvas, Qt.Key.Key_W)
+	wait(lambda: not canvas.travel)
+	assert canvas.where()[0] == (2, 3) and s.view["openDoors"] == ["2,2,S"]
+	key(canvas, Qt.Key.Key_W)
+	assert s.view["openDoors"] == [] and -1 <= canvas._openness(scene)[door] < 0
+
+
 def drag(canvas, button, *points):
 	"""points を順にたどって離す。"""
 	QTest.mousePress(canvas, button, pos=QPoint(*points[0]))
@@ -413,7 +436,7 @@ def test_list(gui):
 	assert [i.text().split()[0] for i in items._each() if not i.isHidden()] == ["pillar", "pillar_stream"]
 	items.search.clear()
 	items.kind.setCurrentIndex(items.kind.findData("animations"))
-	assert len([i for i in items._each() if not i.isHidden()]) == 6
+	assert len([i for i in items._each() if not i.isHidden()]) == 8
 
 
 def test_see_button_follows_the_visible_list(gui):

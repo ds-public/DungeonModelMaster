@@ -335,8 +335,8 @@ def test_export(ready, root):
 	assert by_name["door_double"]["bounds"]["min"][0] == pytest.approx(-1.15) and by_name["door_double"]["bounds"]["max"][0] == pytest.approx(1.15)
 	assert by_name["wall_arch"]["mesh"] == "Models/Wall/Meshs/wall_arch.mesh.json" and not list(folder.rglob("*.fbx"))
 	assert model.load(folder / by_name["wall_arch"]["mesh"]).materials == ["wall_stone", "trim_stone"]
-	for name in ("door_double", "gate"):
-		assert [(a["name"], a["loop"]) for a in by_name[name]["animations"]] == [("open", False), ("close", False)]
+	for name, more in (("door_double", ["open_back", "close_back"]), ("gate", [])):
+		assert [(a["name"], a["loop"]) for a in by_name[name]["animations"]] == [(a, False) for a in ("open", "close", *more)]
 	assert [v["id"] for v in next(m for m in value["materials"] if m["id"] == "wall_stone")["variants"]] == ["wall_stone_b", "wall_stone_c"]
 	assert ready("export", S)[1]["data"]["written"] == []
 

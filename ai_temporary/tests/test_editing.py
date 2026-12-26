@@ -30,7 +30,7 @@ def leftovers(root):
 def test_project_sample_is_valid():
 	from dungeon_model_master.assets.store import Store
 	results = editing.validate(Store(SAMPLE))
-	assert sum(r["target"].partition("/")[0] == S for r in results) == 96 and not [r for r in results if r["issues"]]
+	assert sum(r["target"].partition("/")[0] == S for r in results) == 98 and not [r for r in results if r["issues"]]
 
 
 @pytest.mark.parametrize("text", ["", "a/b", "a/parts/b/c", "../x", "a/parts/..", "a/models/b", "a/parts/B", "a\\parts\\b", "/", "a/parts/nul"])
@@ -78,6 +78,10 @@ def test_kind_of_reference(dmm):
 	assert dmm("validate", S)[0] == 3
 
 
+# 両開きの扉のアニメーション
+DOOR = ("door_open", "door_close", "door_open_back", "door_close_back")
+
+
 def test_assembly_and_animation_links(dmm):
 	dmm("set", f"{S}/parts/door_double", "assembly.0.node=Left")
 	dmm("new", f"{S}/parts/nested", "--from", f"{S}/parts/door_double")
@@ -85,7 +89,7 @@ def test_assembly_and_animation_links(dmm):
 	code, out = dmm("validate")
 	found = {r["target"]: {i["code"] for i in r["issues"]} for r in out["data"]["results"]}
 	assert code == 3
-	assert found == {f"{S}/animations/door_open": {"node_missing"}, f"{S}/animations/door_close": {"node_missing"}, f"{S}/parts/nested": {"assembly_nested", "animation_target"}}
+	assert found == {**{f"{S}/animations/{a}": {"node_missing"} for a in DOOR}, f"{S}/parts/nested": {"assembly_nested", "animation_target"}}
 
 
 def test_action_names(dmm):
@@ -237,14 +241,14 @@ def test_delete(dmm, store, snapshot):
 def test_list_survives_broken_file(dmm, root):
 	(root / "assets" / S / "parts" / "pillar.part.json").write_text("{", encoding="utf-8")
 	code, out = dmm("list", S)
-	assert code == 0 and len(out["data"]["sets"][0]["assets"]) == 95 and out["warnings"][0]["target"] == f"{S}/parts/pillar"
+	assert code == 0 and len(out["data"]["sets"][0]["assets"]) == 97 and out["warnings"][0]["target"] == f"{S}/parts/pillar"
 
 
 def test_show(dmm):
 	code, out = dmm("show", f"{S}/parts/door_double")
 	assert code == 0
-	assert out["data"]["references"] == [f"{S}/parts/door_leaf", f"{S}/animations/door_open", f"{S}/animations/door_close"]
-	assert set(out["data"]["referencedBy"]) == {S, f"{S}/animations/door_open", f"{S}/animations/door_close"}
+	assert out["data"]["references"] == [f"{S}/parts/door_leaf", *(f"{S}/animations/{a}" for a in DOOR)]
+	assert set(out["data"]["referencedBy"]) == {S, *(f"{S}/animations/{a}" for a in DOOR)}
 
 
 def test_capabilities(dmm):

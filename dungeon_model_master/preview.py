@@ -111,7 +111,7 @@ VIEW = Record({
 		"size": Sequence(integer(low=SIZES[0], high=SIZES[1]), 2, 2, [1920, 1080], "想定する画面の幅と高さ（画素）。縦横比に使う"),
 	}),
 	"distance": number(formats.OMIT, NEAR, FAR, "見える距離（m）。フォグは、ここで完全に色が付く。省略時は、フォグの設定に合わせる"),
-	"openDoors": Sequence(Text(), 0, 256, [], "開いている扉。列,行,方角 で表す"),
+	"openDoors": Sequence(Text(), 0, 256, [], "開いている扉。開けたマスと、開けたときに向いた方角を、列,行,方角 で表す"),
 	"use": record(ASSIGN, "割り当て。省略した枠はセットの初期割り当てを使う"),
 	"layout": record({
 		"seed": integer(1, 0, 2 ** 31 - 1, "壁の並びと絵柄の番号"),
@@ -241,6 +241,12 @@ def door_key(text):
 		return edge_key(int(c), int(r), side)
 	except (ValueError, KeyError):
 		return None
+
+
+def door_places(texts):
+	"""「列,行,方角」の一覧から、扉の境界 → 開けたマスと方角 を作る。"""
+	split = ((door_key(t), t.split(",")) for t in texts)
+	return {key: (int(v[0]), int(v[1]), v[2]) for key, v in split if key}
 
 
 def has_ceiling(view):
@@ -394,13 +400,19 @@ class Scene:
 		"""流れる絵を持つか。"""
 		return any(self.flows[n] for n in (name, *(i["part"] for i in self.part(name).get("assembly", ()))))
 
-	def opening(self, name):
-		"""扉を開くアニメーション。open という名前のものを優先し、なければ先頭のものを使う。"""
-		if name not in self.actions:
+	def opening(self, name, back=False):
+		"""扉を開くアニメーション。open という名前のものを優先し、なければ先頭のものを使う。back なら、裏から開ける open_back を優先する。"""
+		if (name, back) not in self.actions:
 			animations = self.part(name)["animations"]
 			found = [t.format.fill(self.store.load(t)) for t in (Target(self.set_name, "animations", a) for a in animations)]
-			self.actions[name] = next((a for a in found if a.get("action") == "open"), found[0] if found else None)
-		return self.actions[name]
+			wanted = ("open_back", "open") if back else ("open",)
+			self.actions[name, back] = next((a for w in wanted for a in found if a.get("action") == w), found[0] if found else None)
+		return self.actions[name, back]
+
+	def side(self, item, cell):
+		"""マス cell が、扉の正面の側なら 1、裏の側なら -1。"""
+		place = np.array([cell[0], 0, cell[1]]) * self.cell["size"]
+		return -1 if item.matrix[:3, 2] @ (place - item.matrix[:3, 3]) < 0 else 1
 
 	def clip(self, name, action=None):
 		"""再生し続けるアニメーション。action を省くと、パーツの既定（idle）か、最初にループするもの。なければ None。"""
@@ -534,7 +546,7 @@ class Scene:
 		return self.sheets[key], np.concatenate(rows)
 
 	def draw(self, view, openness=None, eye=None, time=0.0, part=None, back=0.0):
-		"""openness は扉の境界 → 開き具合（0～1）。eye は (マス, 向き, 上下) で、移動の途中の値も使える。time は再生の時刻（秒）。
+		"""openness は扉の境界 → 開き具合（0～1。裏から開けた扉は負）。eye は (マス, 向き, 上下) で、移動の途中の値も使える。time は再生の時刻（秒）。
 
 		part は、画像の一部を拡大して描くときの (左, 上, 幅, 高さ)。画像の全体を 1 とする。
 		back は、カメラを視線の反対へ下げる長さ（m）。光の位置と、灯りの選び方は変えない。
@@ -545,13 +557,13 @@ class Scene:
 			self._build(view)
 			self.key = key
 		sharp, layout = view["texture"]["sharp"], view["layout"]
-		opened = {door_key(t) for t in view["openDoors"]}
-		amounts = {i.door: (openness or {}).get(i.door, 1.0 if layout["doorsOpen"] or i.door in opened else 0.0) for i in self.doors}
+		opened = door_places(view["openDoors"])
+		amounts = {i.door: (openness or {}).get(i.door, self.side(i, opened[i.door][:2]) if i.door in opened else 1.0 if layout["doorsOpen"] else 0.0) for i in self.doors}
 		for item in self.doors:
 			for mesh, _ in self._pieces(item.part):
 				self.names(mesh, 0, False)
 		# 少しでも開いた扉は、光を通す
-		closed = frozenset(k for k, v in amounts.items() if v <= 0)
+		closed = frozenset(k for k, v in amounts.items() if not v)
 		if closed != self.closed:
 			self._light(view, closed)
 		for name, pair in self.textures.items():
@@ -579,8 +591,9 @@ class Scene:
 		for item, clip, phase in self.moving:
 			groups += self._posed(item, motion.pose(clip, time + phase) if clip else {}, pictures, layout["variants"], seen(self._look(item)))
 		for item in self.doors:
-			action = self.opening(item.part)
-			groups += self._posed(item, motion.pose({**action, "loop": False}, action["duration"] * amounts[item.door]) if action else {}, pictures, layout["variants"], seen(self._look(item)))
+			amount = amounts[item.door]
+			action = self.opening(item.part, amount < 0)
+			groups += self._posed(item, motion.pose({**action, "loop": False}, action["duration"] * abs(amount)) if action else {}, pictures, layout["variants"], seen(self._look(item)))
 		lens = Camera(at - look * back, look, camera["fov"])
 		distance = view.get("distance")
 		if part or distance:

@@ -235,17 +235,19 @@ class DungeonCanvas(Canvas):
 
 	def _openness(self, scene):
 		out = {}
-		for door, (opening, began) in self.swing.items():
-			length = max((scene.opening(i.part) or {"duration": 0.01})["duration"] for i in scene.doors if i.door == door) if scene.doors else 0.01
-			t = min(1.0, (time.monotonic() - began) / length)
-			out[door] = t if opening else 1 - t
+		for item in scene.doors or ():
+			if item.door in self.swing:
+				opening, began, cell = self.swing[item.door]
+				side = scene.side(item, cell)
+				t = min(1.0, (time.monotonic() - began) / (scene.opening(item.part, side < 0) or {"duration": 0.01})["duration"])
+				out[item.door] = side * (t if opening else 1 - t)
 		return out
 
 	def _tick(self):
 		now = time.monotonic()
 		if self.travel and now - self.travel[2] >= MOVE_TIME:
 			self.travel = None
-		lengths = {i.door: (s.opening(i.part) or {"duration": 0.0})["duration"] for s in self.scenes.values() if s.doors for i in s.doors}
+		lengths = {i.door: (s.opening(i.part, s.side(i, self.swing[i.door][2]) < 0) or {"duration": 0.0})["duration"] for s in self.scenes.values() for i in s.doors or () if i.door in self.swing}
 		self.swing = {d: v for d, v in self.swing.items() if now - v[1] < lengths.get(d, 0)}
 		if not self.travel and not self.swing:
 			self.clock.stop()
@@ -326,7 +328,7 @@ class DungeonCanvas(Canvas):
 		if turn == 0 and door in self.swing:
 			return
 		if turn == 0 and door in closed:
-			self._swing({door}, True)
+			self._swing({door: (c, r, side)}, True)
 		elif self.grid.passable(c, r, side, closed):
 			self._go((c + STEP[side][0], r + STEP[side][1]), facing, 0.0)
 			self._shut()
@@ -351,22 +353,22 @@ class DungeonCanvas(Canvas):
 	def closed_doors(self):
 		if self.session.view["layout"]["doorsOpen"]:
 			return set()
-		return self.doors() - {preview.door_key(t) for t in self.session.view["openDoors"]}
+		return self.doors() - set(preview.door_places(self.session.view["openDoors"]))
 
 	def _swing(self, doors, opening):
-		"""扉を開けるか閉じて、記録する。"""
-		opened = {preview.door_key(t) for t in self.session.view["openDoors"]} - {None}
-		opened = opened | doors if opening else opened - doors
-		self.session.view["openDoors"] = [",".join(map(str, k)) for k in sorted(opened)]
+		"""扉を開けるか閉じて、記録する。doors は、境界 → 開けたマスと方角。"""
+		opened = {k: v for k, v in preview.door_places(self.session.view["openDoors"]).items() if k not in doors} | (doors if opening else {})
+		self.session.view["openDoors"] = [",".join(map(str, v)) for v in sorted(opened.values())]
 		if not self.instant and not self.session.view["layout"]["doorsOpen"]:
-			self.swing.update((d, (opening, time.monotonic())) for d in doors)
+			self.swing.update((d, (opening, time.monotonic(), place[:2])) for d, place in doors.items())
 			self.clock.start()
 		self.session.changed("openDoors")
 
 	def _shut(self):
 		"""離れた扉を閉じる。今のマスに面する扉は、振り返って見られるよう、開いたままにする。"""
 		cell = self.where()[0]
-		away = {preview.door_key(t) for t in self.session.view["openDoors"]} - {None} - {edge_key(*cell, s) for s in SIDES}
+		near = {edge_key(*cell, s) for s in SIDES}
+		away = {k: v for k, v in preview.door_places(self.session.view["openDoors"]).items() if k not in near}
 		if away:
 			self._swing(away, False)
 
