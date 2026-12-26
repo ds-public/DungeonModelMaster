@@ -200,11 +200,22 @@ def test_place_command(ready, dmm, root, tmp_path):  # noqa: F811
 	assert code == 0 and got["data"]["trials"][0]["offset"] == [0, 0, 0]
 
 
-def test_not_exported(ready, dmm, root):  # noqa: F811
-	"""置き方は、まだ書き出さない。"""
-	assert dmm("export", SET)[0] == 0
-	found = list((root / "output").rglob("*.json"))
-	assert found and not [p for p in found if '"placement"' in p.read_text(encoding="utf-8")]
+def test_exported(ready, dmm, root):  # noqa: F811
+	"""置き方は、省いた項目も補って一覧にだけ書き、変えてもモデル、画像、パーティクルの定義は変わらない。"""
+	def read():
+		assert dmm("export", SET)[0] == 0
+		folder = root / "output" / SET
+		value = json.loads((folder / "parts.json").read_text(encoding="utf-8"))
+		return {i["id"]: i.get("placement") for key in ("parts", "particles") for i in value[key]}, value["files"], folder
+	places, files, folder = read()
+	assert not [p for p in folder.rglob("*.json") if p.name != "parts.json" and '"placement"' in p.read_text(encoding="utf-8")]
+	assert places["wall_arch"] is None
+	assert dmm("set", f"{SET}/parts/barrel", 'placement={"on": "wall"}')[0] == 0
+	name = next(n for n in places if (root / f"assets/{SET}/particles/{n}.particle.json").is_file())
+	assert dmm("set", f"{SET}/particles/{name}", 'placement={"on": "ceiling", "align": "corner"}')[0] == 0
+	new, after, _ = read()
+	assert new["barrel"] == {"on": "wall", "height": 1.6, "gap": 0} and new[name] == {"on": "ceiling", "align": "corner", "gap": 0}
+	assert after == files and {k: v for k, v in new.items() if k not in ("barrel", name)} == {k: v for k, v in places.items() if k not in ("barrel", name)}
 
 
 def test_missing_target(scene):

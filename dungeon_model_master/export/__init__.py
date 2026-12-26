@@ -12,7 +12,7 @@ from dungeon_kit import animation as motion
 from dungeon_kit import boards, catalog, fbx, model
 from dungeon_kit.mesh import placement, problems
 
-from ..assets import editing, environments, formats, jsonio
+from ..assets import editing, environments, formats, jsonio, placing
 from ..assets.store import Target
 from ..errors import ToolError
 from ..shape import effects, parts
@@ -124,11 +124,16 @@ def _particles(store, set_name, names):
 def _particle(store, set_name, name, value, out):
 	"""定義のファイルを加え、一覧の項目を返す。"""
 	path = f"Models/{PARTICLE_FOLDER}/{name}.particle.json"
-	# 名前と説明は一覧にだけ書き、変えても定義のファイルが変わらないようにする。置き方は、まだ書き出さない
+	# 名前と説明は一覧にだけ書き、変えても定義のファイルが変わらないようにする。置き方も同じ
 	out[path] = jsonio.dumps({k: v for k, v in value.items() if k not in (*formats.LABELS, "placement")}).encode("utf-8")
 	low, high = effects.bounds(value)
 	return {"id": name, **_labels(value), "description": value["description"], "file": path, "bounds": _bounds(np.array([low, high])), "materials": effects.textures(value),
-		"behaviors": [{"name": b["name"], **({"lights": b["lights"]} if b["lights"] else {})} for b in value["behaviors"]]}
+		"behaviors": [{"name": b["name"], **({"lights": b["lights"]} if b["lights"] else {})} for b in value["behaviors"]], **_placement(value)}
+
+
+def _placement(value):
+	"""置き方。利用先が既定値を知らなくてよいよう、省いた項目も補う。指定がなければ書かない。"""
+	return {"placement": placing.rule(value)} if value.get("placement") else {}
 
 
 def _backdrops(store, set_name):
@@ -206,6 +211,7 @@ def build(store, set_name, names=None, old=None):
 	for item in part_items:
 		part = scope[item["id"]]
 		item.update({k: part[k] for k in ("side", "openAbove", "lights", "flow") if part.get(k)})
+		item.update(_placement(part))
 		if part["mounts"]:
 			# 表示用の名前と説明は、空なら書き出さない
 			item["mounts"] = [{k: v for k, v in m.items() if v or k not in ("name", "memo")} for m in part["mounts"]]
