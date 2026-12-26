@@ -9,7 +9,7 @@ import time
 from pathlib import PurePosixPath
 
 from .assets import history, jsonio
-from .assets.places import STATE
+from .assets.places import STATE, renewed
 from .errors import ToolError
 
 KIND = {"type": "dungeonBackup", "formatVersion": 1}
@@ -40,9 +40,9 @@ def newer(store):
 		return None
 	try:
 		value = jsonio.load(path(store))
-		if not isinstance(value, dict) or {k: value.get(k) for k in KIND} != KIND or not value["files"] or not all(map(_known, value["files"])):
+		if not isinstance(value, dict) or {k: value.get(k) for k in KIND} != KIND or not value["files"] or not all(map(_known, map(renewed, value["files"]))):
 			return None
-		files = {p: None if data is None else base64.b64decode(data, validate=True) for p, data in value["files"].items()}
+		files = {renewed(p): None if data is None else base64.b64decode(data, validate=True) for p, data in value["files"].items()}
 		last = max(((store.assets / p).stat().st_mtime for p in history.scan(store)), default=0)
 		if last >= value["time"]:
 			return None

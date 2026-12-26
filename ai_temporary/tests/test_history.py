@@ -179,7 +179,7 @@ def test_history(dmm, store, root):
 	dmm("set", f"{S}/parts/nothing", "description=a")
 	dmm("delete", f"{S}/parts/portcullis", "--force")
 	entries = dmm("history")[1]["data"]["entries"]
-	assert [e["number"] for e in entries] == [2, 1] and entries[0]["files"] == [{"path": f"{S}/parts/portcullis.part.json", "change": "delete"}, {"path": f"{S}/set.json", "change": "edit"}] and entries[1]["work"]["text"] == "樽"
+	assert [e["number"] for e in entries] == [2, 1] and entries[0]["files"] == [{"path": f"{S}/parts/portcullis.part.json", "change": "delete"}, {"path": f"{S}/{S}.set.json", "change": "edit"}] and entries[1]["work"]["text"] == "樽"
 	assert [e["number"] for e in dmm("history", f"{S}/parts/barrel")[1]["data"]["entries"]] == [1]
 	assert len(dmm("history", "--limit", "1")[1]["data"]["entries"]) == 1
 	# dmm の外での変更も、次の変更のときに残す
@@ -193,7 +193,7 @@ def test_history(dmm, store, root):
 def test_history_names():
 	name = f"{S}/textures/wall_stone"
 	assert history.belongs(name + ".texture.json", T) and history.belongs(name + ".b.edits.json", T) and history.belongs(name + ".edits.json", T)
-	assert not history.belongs(name + "_b.texture.json", T) and history.belongs(name + ".texture.json", Target(S)) and not history.belongs("other/set.json", Target(S))
+	assert not history.belongs(name + "_b.texture.json", T) and history.belongs(name + ".texture.json", Target(S)) and not history.belongs("other/other.set.json", Target(S))
 
 
 def test_restore(dmm, store, snapshot):

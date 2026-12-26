@@ -223,7 +223,7 @@ class Session(QObject):
 			raise ToolError("working", "ほかの処理が終わってから、やり直してください" if self.busy else "AI が作業中のため、変更できません")
 
 	def exclude(self, text):
-		"""セットの参照から外す。ファイルは残し、保存するまで set.json も変えない。"""
+		"""セットの参照から外す。ファイルは残し、保存するまで {id}.set.json も変えない。"""
 		self._ready()
 		editor = Editor(self.store, True)
 		result = editor.exclude(parse_target(text))

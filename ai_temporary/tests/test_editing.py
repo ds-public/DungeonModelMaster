@@ -30,7 +30,7 @@ def leftovers(root):
 def test_project_sample_is_valid():
 	from dungeon_model_master.assets.store import Store
 	results = editing.validate(Store(SAMPLE))
-	assert sum(r["target"].partition("/")[0] == S for r in results) == 93 and not [r for r in results if r["issues"]]
+	assert sum(r["target"].partition("/")[0] == S for r in results) == 96 and not [r for r in results if r["issues"]]
 
 
 @pytest.mark.parametrize("text", ["", "a/b", "a/parts/b/c", "../x", "a/parts/..", "a/models/b", "a/parts/B", "a\\parts\\b", "/", "a/parts/nul"])
@@ -237,7 +237,7 @@ def test_delete(dmm, store, snapshot):
 def test_list_survives_broken_file(dmm, root):
 	(root / "assets" / S / "parts" / "pillar.part.json").write_text("{", encoding="utf-8")
 	code, out = dmm("list", S)
-	assert code == 0 and len(out["data"]["sets"][0]["assets"]) == 92 and out["warnings"][0]["target"] == f"{S}/parts/pillar"
+	assert code == 0 and len(out["data"]["sets"][0]["assets"]) == 95 and out["warnings"][0]["target"] == f"{S}/parts/pillar"
 
 
 def test_show(dmm):

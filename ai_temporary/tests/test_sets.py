@@ -6,7 +6,7 @@ import shutil
 import pytest
 
 from dungeon_model_master import opened
-from dungeon_model_master.assets import formats, jsonio, lock
+from dungeon_model_master.assets import formats, history, jsonio, lock
 from dungeon_model_master.assets.gathering import Plan
 from dungeon_model_master.assets.store import Target
 from dungeon_model_master.cli.main import main
@@ -33,7 +33,7 @@ def away(root, tmp_path_factory):
 
 
 def raw_set(root, name=S):
-	return json.loads((root / "assets" / name / "set.json").read_text(encoding="utf-8"))
+	return json.loads((root / "assets" / name / f"{name}.set.json").read_text(encoding="utf-8"))
 
 
 def edit(path, **values):
@@ -43,7 +43,7 @@ def edit(path, **values):
 
 def test_former_set(dmm, store, root):
 	"""以前の形式も読め、変更したときに今の形式になる。"""
-	path = root / "assets" / S / "set.json"
+	path = root / "assets" / S / f"{S}.set.json"
 	value = {k: v for k, v in raw_set(root).items() if k not in ("id", "name", "memo", "assets")}
 	path.write_text(json.dumps({"name": S, "description": "石", **value}, ensure_ascii=False), encoding="utf-8")
 	assert store.load(Target(S))["memo"] == "石" and store.listed(S) is None and dmm("validate")[0] == 0
@@ -95,7 +95,7 @@ def test_unlisted_reference(dmm, store, root):
 	"""除外されたものを使っていれば、検査で分かる。"""
 	value = raw_set(root)
 	value["assets"]["textures"].remove("wall_stone")
-	(root / "assets" / S / "set.json").write_text(json.dumps(value), encoding="utf-8")
+	(root / "assets" / S / f"{S}.set.json").write_text(json.dumps(value), encoding="utf-8")
 	code, out = dmm("validate")
 	assert code == 3 and "reference_unlisted" in {i["code"] for r in out["data"]["results"] for i in r["issues"]}
 	user = next(t for t in store.targets(S) if t.kind == "parts" and "wall_stone" in store.load(t).get("materials", {}).values())
@@ -113,9 +113,9 @@ def test_import(dmm, store, root, away):
 	assert store.listed("ice")["animations"] == store.files("ice", "animations")
 	assert dmm("generate", "ice")[0] == 0 and dmm("export", "ice")[0] == 0
 	# 同じものは増えない
-	before = (root / "assets" / "ice" / "set.json").read_bytes()
+	before = (root / "assets" / "ice" / "ice.set.json").read_bytes()
 	code, out = dmm("import", str(away / "parts" / "door_double.part.json"), "--set", "ice")
-	assert code == 0 and out["data"]["imported"] == [] and (root / "assets" / "ice" / "set.json").read_bytes() == before
+	assert code == 0 and out["data"]["imported"] == [] and (root / "assets" / "ice" / "ice.set.json").read_bytes() == before
 
 
 def test_import_conflict(dmm, store, root, away, snapshot):
@@ -146,7 +146,7 @@ def test_import_refused(dmm, store, root, away, snapshot):
 	dmm("new", "ice")
 	code, out = dmm("import", str(away / "parts" / "barrel.part.json"), "--set", "ice")
 	assert code == 1 and out["errors"][0]["code"] == "import_incomplete" and out["errors"][0]["issues"]
-	assert dmm("import", str(away / "set.json"), "--set", "ice")[1]["errors"][0]["code"] == "file_kind"
+	assert dmm("import", str(away / f"{S}.set.json"), "--set", "ice")[1]["errors"][0]["code"] == "file_kind"
 	(away / "parts" / "barrel.part.json").write_text("{", encoding="utf-8")
 	assert dmm("import", str(away / "parts" / "barrel.part.json"), "--set", "ice")[1]["errors"][0]["code"] == "json_invalid"
 	assert dmm("import", str(away / "parts" / "chest.part.json"), "--set", "none")[1]["errors"][0]["code"] == "set_missing"
@@ -154,7 +154,7 @@ def test_import_refused(dmm, store, root, away, snapshot):
 
 
 def test_import_cell(store, root, away):
-	edit(away / "set.json", cell={"size": 3, "height": 4})
+	edit(away / f"{S}.set.json", cell={"size": 3, "height": 4})
 	assert Plan(store, S, [away / "parts" / "barrel.part.json"]).warnings[0]["code"] == "cell_differs"
 
 
@@ -211,3 +211,27 @@ def test_current(root, capsys, store):
 	assert opened._read() == []
 
 
+
+
+def test_former_set_file(dmm, store):
+	"""以前の版の set.json は、対象にしたときに {id}.set.json に変え、以前の履歴からも戻せる。"""
+	folder = store.assets / S
+	now, former = folder / f"{S}.set.json", folder / "set.json"
+	assert dmm("set", S, "memo=新しい説明")[0] == 0
+	last = history.numbers(store)[-1]
+	# 以前の版が残した形にする
+	now.rename(former)
+	for path in history.folder(store).glob("0*.json"):
+		path.write_text(path.read_text(encoding="utf-8").replace(f"{S}/{S}.set.json", f"{S}/set.json"), encoding="utf-8")
+	assert dmm("list")[0] == 0 and now.is_file() and not former.exists()
+	assert len(history.numbers(store)) == last
+	assert dmm("restore", str(last))[0] == 0
+	assert "新しい説明" not in now.read_text(encoding="utf-8") and not former.exists()
+	# 画面で開いている間は、変えずに止める
+	now.rename(former)
+	presence = lock.Presence(store.root)
+	try:
+		code, out = dmm("list")
+	finally:
+		presence.close()
+	assert code != 0 and out["errors"][0]["code"] == "state_busy" and former.is_file()

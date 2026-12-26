@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..errors import ToolError
 from . import fields, formats, jsonio, links, store as stores
+from .places import FORMER_SET, set_file
 from .store import Target
 
 
@@ -47,7 +48,7 @@ class Plan:
 		self._collect(files)
 		self._compare()
 		for folder in dict.fromkeys(f.parent.parent for t, f in zip(self.targets, files) if self._nested(t, f)):
-			self._compare_cells(folder / "set.json")
+			self._compare_cells(next((p for name in (set_file(folder.name), FORMER_SET) if (p := folder / name).is_file()), folder / FORMER_SET))
 
 	@staticmethod
 	def _nested(target, path):

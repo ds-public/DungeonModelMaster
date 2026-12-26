@@ -52,7 +52,9 @@
 			"rune_c",
 			"smoke_a",
 			"smoke_b",
+			"snow",
 			"spark_ember",
+			"spore",
 			"step_stone",
 			"stream_line",
 			"stream_rise",
@@ -103,5 +105,6 @@
 		],
 		"animations": [ "door_close", "door_open", "floor_rune_cycle", "gate_close", "gate_open", "grass_sway" ],
 		"particles": [ "dust", "mist", "torch_fire" ]
-	}
+	},
+	"overlays": [ "spore", "snow" ]
 }

@@ -21,19 +21,19 @@ from PySide6.QtWidgets import (
 
 from .. import work
 from ..assets import about, history, lock
+from ..assets.places import FORMER_SET, SET, former_sets
 from ..assets.store import Store
 from ..errors import ToolError
 from . import menu_icons, theme, tips
 from .preferences import preferences
 from .qt_dialogs import FileDialog
 
-SET = "set.json"
 LIMIT, RECENT, AUTO = 10, "recentProjects", "autoOpen"
 PATH, PARTS, FOUND = (Qt.ItemDataRole.UserRole + i for i in range(3))
 MORE, MORE_WIDTH = "⋯", 34
 MEMO_LINES = 15
 HOME = Path(__file__).resolve().parents[2] / "Samples" / "DungeonModel"		# 見本のプロジェクト
-FILTER = f"DungeonModelMaster のプロジェクト (*{about.SUFFIX} {SET})"
+FILTER = f"DungeonModelMaster のプロジェクト (*{about.SUFFIX} *{SET} {FORMER_SET})"
 ERRORS = (ToolError, OSError)
 
 
@@ -89,9 +89,10 @@ def examine(path):
 			return Found(problem="見つかりません", broken=Path(root.anchor).is_dir())
 		store = Store(root)
 		sets = store.sets()
-		if not sets and not about.path(root).is_file():
+		former = former_sets(root)
+		if not sets and not former and not about.path(root).is_file():
 			return Found(problem="プロジェクトがありません", broken=True)
-		files = (p for name in sets for pattern in history.SOURCES for p in (store.assets / name).glob(pattern))
+		files = (p for name in [*sets, *(p.parent.name for p in former)] for pattern in history.SOURCES for p in (store.assets / name).glob(pattern))
 		return Found(about.name(root), about.read(root).get("memo", ""), about.saved(root, files))
 	except ToolError as error:
 		# ファイルを読めないだけなら、内容が壊れているとはみなさない。
@@ -413,7 +414,7 @@ class Start(QDialog):
 			return
 		path = Path(picked)
 		# 以前の版で作ったプロジェクトには、管理ファイルがないため、セットのファイルも選べる。
-		root = path.parents[2] if path.name.casefold() == SET and len(path.parents) > 2 else path.parent
+		root = path.parents[2] if (path.name.casefold() == FORMER_SET or path.name.casefold().endswith(SET)) and len(path.parents) > 2 else path.parent
 		problem = examine(root).problem
 		if not problem and path.parent == root and about.path(root) != path:
 			problem = f"このフォルダでは {about.path(root).name} を使います"

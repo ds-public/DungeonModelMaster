@@ -9,7 +9,7 @@
 ```text
 {フォルダ名}.dmm.json					プロジェクトの管理ファイル。名前、説明、最後に保存した日時
 assets/{セット名}/
-	set.json							セットの名前とメモ、参照しているものの一覧、プレビューの初期割り当て
+	{セット名}.set.json					セットの名前とメモ、参照しているものの一覧、プレビューの初期割り当て
 	styles/{様式名}.style.json			質感と配色
 	textures/{名前}.texture.json		石の並びなどのレシピ
 	textures/{名前}.edits.json			ドット単位の手直し（ある場合だけ）
@@ -30,7 +30,9 @@ output/{セット名}/
 
 マップエディタは `output/` を直接読む。利用先へは `export --to` で渡し、そのときにモデルを FBX（`{名前}.fbx`）に変える。ほかのファイルは同じものを渡す。階段は `Object`、穴の側面は `Floor` に置く。`{種類}` は `Wall`、`Door`、`Pole`、`Floor`、`Ceiling`、`Object` とし、DBX_Client に用意されたフォルダ名に合わせる。
 
-### セット（set.json）
+### セット（{セット名}.set.json）
+
+ファイルだけを見ても、どのセットのものかが分かるようにする（2026-12-26 に利用者が決定）。以前の版の `set.json` は、画面で開くか、コマンドの対象にしたときに、この名前に変える。以前の履歴の `set.json` も、今の名前として扱う。
 
 ```json
 {
@@ -168,8 +170,8 @@ output/{セット名}/
 - `alpha.mode` は、縁で切り抜く `clip` と、半透明で重ねる `blend` とする。草のように重なり合うものは `clip` にする。
 - `glow` を 0 より大きくすると、周りの光によらず、その明るさで光る。変えても絵は作り直さない。
 - 切り抜いた絵は並べて使わないため、継ぎ目は調べない。`stream` だけは、流して使うため上下と左右に並べ、試験で継ぎ目を確かめる。`treeline` と `ridge` は、横にだけ並べる背景の絵とし、試験で左右の継ぎ目を確かめる。
-- 背景に使う絵は、`set.json` の `backdrops` に名前を並べる。`Models/Backdrop/` へ書き出し、`parts.json` の `materials` と `backdrops` に載せる。
-- 画面の手前に降らせる絵は、`set.json` の `overlays` に名前を並べる。`Models/Overlay/` へ書き出し、`parts.json` の `materials` と `overlays` に載せる。葉と花びらは `leaf`、雪と胞子は `spark` で作る。
+- 背景に使う絵は、`{セット名}.set.json` の `backdrops` に名前を並べる。`Models/Backdrop/` へ書き出し、`parts.json` の `materials` と `backdrops` に載せる。
+- 画面の手前に降らせる絵は、`{セット名}.set.json` の `overlays` に名前を並べる。`Models/Overlay/` へ書き出し、`parts.json` の `materials` と `overlays` に載せる。葉と花びらは `leaf`、雪と胞子は `spark` で作る。
 
 ### 画像の取り込みと、色の調整
 

@@ -143,7 +143,7 @@ def test_list_keeps_only_usable_projects(make, monkeypatch):
 	monkeypatch.setattr(start, "HOME", good)
 	assert start.recent() == []
 	(good / "assets" / "a").mkdir()
-	(good / "assets" / "a" / "set.json").write_text("{}", encoding="utf-8")
+	(good / "assets" / "a" / "a.set.json").write_text("{}", encoding="utf-8")
 	assert start.recent() == [str(good)]
 
 
@@ -195,8 +195,8 @@ def test_create_and_browse(make, dialog, tmp_path, monkeypatch):
 	made = tmp_path / "New_1"
 	assert (box.path, about.name(made), about.read(made)["memo"]) == (str(made), "-新作", "--説明") and tips.missing(box) == []
 	(made / "assets" / "a").mkdir()
-	(made / "assets" / "a" / "set.json").write_text("{}", encoding="utf-8")
-	for file in ("New_1.dmm.json", "assets/a/set.json"):
+	(made / "assets" / "a" / "a.set.json").write_text("{}", encoding="utf-8")
+	for file in ("New_1.dmm.json", "assets/a/a.set.json"):
 		box.path = None
 		monkeypatch.setattr(start.FileDialog, "getOpenFileName", lambda *a, file=file: (str(made / file), ""))
 		box.browse()

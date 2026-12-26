@@ -55,7 +55,7 @@ DECOR = {"torch": part_ref("object"), "grass": part_ref("object"), "runeFloor": 
 # 灯りと装飾のマップに置くパーティクル
 PARTICLES = {k: Name(OMIT, ref="particles") for k in ("fire", "mist", "dust")}
 
-# set.json の一覧で、セットに含めるかを決める種類。質感（styles）は、使うテクスチャに付いてくるため、一覧に書かない
+# {id}.set.json の一覧で、セットに含めるかを決める種類。質感（styles）は、使うテクスチャに付いてくるため、一覧に書かない
 LISTED = ("textures", "parts", "animations", "particles")
 SET = asset("dungeonSet", {
 	"name": Text("", "表示用の名前。画面でセットを選ぶ一覧に出す。空なら id を出す", NAME_LIMIT, True),

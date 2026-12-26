@@ -38,6 +38,7 @@ def test_picture(dmm, store, tmp_path, form):
 
 def test_export(ready, root):  # noqa: F811
 	"""パーツで使っていない絵も、overlays に並べれば書き出す。指定がなければ、項目を加えない。"""
+	assert ready("set", S, "--unset", "overlays")[0] == 0
 	assert ready("export", S)[0] == 0
 	assert "overlays" not in catalog.load(root / "output" / S)
 	assert ready("set", S, 'overlays=["forest_line"]', "backdrops=[]")[0] == 0
@@ -51,7 +52,7 @@ def test_export(ready, root):  # noqa: F811
 
 def test_forest_set():
 	"""見本の forest に、動かし方ごとの絵がある。"""
-	value = json.loads((SAMPLE / "assets/forest/set.json").read_text(encoding="utf-8"))
+	value = json.loads((SAMPLE / "assets/forest/forest.set.json").read_text(encoding="utf-8"))
 	assert {"leaf_green", "petal", "snow", "spore"} <= set(value["overlays"])
 
 

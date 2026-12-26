@@ -157,9 +157,9 @@ def test_ornament_position():
 def test_generate_only_what_changed(small, store):
 	run = small
 	code, out = run("generate", S, "--dry-run")
-	assert code == 0 and len(out["data"]["generated"]) == 32 and not (store.assets / S / "generated").exists()
+	assert code == 0 and len(out["data"]["generated"]) == 34 and not (store.assets / S / "generated").exists()
 	code, out = run("generate")
-	assert code == 0 and len(out["data"]["generated"]) == 32 and out["warnings"] == []
+	assert code == 0 and len(out["data"]["generated"]) == 34 and out["warnings"] == []
 	assert run("generate")[1]["data"]["generated"] == []
 	# 説明だけの変更では作り直さない
 	run("set", f"{S}/styles/stone_wall", "description=x")

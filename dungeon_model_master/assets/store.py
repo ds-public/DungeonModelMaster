@@ -9,7 +9,7 @@ from dungeon_kit import catalog, particle
 
 from ..errors import ToolError
 from . import fields, formats, jsonio
-from .places import STATE
+from .places import SET, STATE, set_file
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,7 @@ class Store:
 	def path(self, target):
 		folder = self.assets / target.set
 		if target.kind == "sets":
-			return folder / "set.json"
+			return folder / set_file(target.set)
 		_, sub, suffix = formats.KINDS[target.kind]
 		return folder / sub / f"{target.name}{suffix}"
 
@@ -109,7 +109,7 @@ class Store:
 	def sets(self):
 		if not self.assets.is_dir():
 			return []
-		return sorted(p.parent.name for p in self.assets.glob("*/set.json") if fields.NAME.fullmatch(p.parent.name))
+		return sorted(p.parent.name for p in self.assets.glob(f"*/*{SET}") if p.name == set_file(p.parent.name) and fields.NAME.fullmatch(p.parent.name))
 
 	def files(self, set_name, kind):
 		"""フォルダにあるすべての名前。セットが参照していないものも含む。"""
@@ -118,7 +118,7 @@ class Store:
 		return sorted(n for n in found if fields.NAME.fullmatch(n))
 
 	def listed(self, set_name):
-		"""set.json の、参照しているものの一覧 {種類: 名前}。一覧のない以前のセットと、読めないセットでは None。"""
+		"""{id}.set.json の、参照しているものの一覧 {種類: 名前}。一覧のない以前のセットと、読めないセットでは None。"""
 		try:
 			value = self.read(Target(set_name))
 		except ToolError:
@@ -145,7 +145,7 @@ class Store:
 		target = Target(set_name)
 		value, old = self.read(target), self.listed(set_name)
 		if not isinstance(value, dict):
-			raise ToolError("format_invalid", "set.json を読めないため、参照の一覧を直せません", set_name)
+			raise ToolError("format_invalid", f"{set_file(set_name)} の内容を読めないため、参照の一覧を直せません", set_name)
 		base = {k: self.files(set_name, k) for k in formats.LISTED} if old is None else old
 		new = {k: sorted(({*base.get(k, ())} | {t.name for t in add if t.kind == k}) - {t.name for t in drop if t.kind == k}) for k in formats.LISTED}
 		if old is not None and all(sorted(old.get(k, ())) == new[k] for k in formats.LISTED):

@@ -1,4 +1,4 @@
-"""変更の履歴。変更のたびに、レシピ全体の状態を番号付きで .dmm/history に残す。
+"""変更の履歴。変更のたびに、レシピ全体の状態を番号付きで .DungeonModelMaster/history に残す。
 
 生成した画像はレシピから作り直せるため含めない。内容は objects に照合値の名前で 1 つずつ置く。
 """
@@ -9,10 +9,10 @@ from pathlib import Path
 
 from ..errors import ToolError
 from . import formats, jsonio
-from .places import STATE
+from .places import STATE, renewed
 from .store import Store, Target
 
-SOURCES = ("set.json", "styles/*.style.json", "textures/*.texture.json", "textures/*.edits.json", "textures/*.source.*", "parts/*.part.json", "animations/*.anim.json", "particles/*.particle.json")
+SOURCES = ("*.set.json", "styles/*.style.json", "textures/*.texture.json", "textures/*.edits.json", "textures/*.source.*", "parts/*.part.json", "animations/*.anim.json", "particles/*.particle.json")
 
 
 def folder(store):
@@ -48,6 +48,9 @@ def load(store, number):
 	value = jsonio.load(path, f"履歴 {number}")
 	if not isinstance(value, dict) or not isinstance(value.get("files"), dict) or not isinstance(value.get("changes"), list):
 		raise ToolError("history_invalid", f"履歴 {number} を読めません")
+	# 以前の版の履歴も、今のファイル名として扱う
+	value["files"] = {renewed(p): d for p, d in value["files"].items()}
+	value["changes"] = [{**c, "path": renewed(c["path"])} for c in value["changes"]]
 	return value
 
 

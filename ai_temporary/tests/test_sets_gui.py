@@ -37,7 +37,7 @@ def picked(gui, monkeypatch):  # noqa: F811
 
 def test_exclude_and_back(gui, picked, root):  # noqa: F811
 	s, name = gui.session, f"{S}/parts/gate"		# ほかで使っていない、動きのあるパーツ
-	path, before = root / "assets" / S / "set.json", (root / "assets" / S / "set.json").read_bytes()
+	path, before = root / "assets" / S / f"{S}.set.json", (root / "assets" / S / f"{S}.set.json").read_bytes()
 	gui.assets.exclude.emit(name)
 	assert picked["refused"] == [] and name not in listed(gui) and s.dirty and path.read_bytes() == before
 	assert s.disk.includes(Target(*name.split("/"))) and not any(n.startswith(f"{S}/animations/gate") for n in listed(gui))
@@ -72,12 +72,12 @@ def test_add_edit_delete_set(gui, picked, root, monkeypatch):  # noqa: F811
 	assert gui.assets.guide.isVisibleTo(gui.assets) and "空です" in gui.assets.guide.text() and listed(gui) == []
 	gui.tabs.setCurrentIndex(1)
 	gui.dungeon.grab()
-	assert json.loads((root / "assets" / "ice" / "set.json").read_text(encoding="utf-8")) == {"type": "dungeonSet", "formatVersion": 1, "id": "ice", "name": "氷の洞窟", "memo": "青い", "assets": {}}
+	assert json.loads((root / "assets" / "ice" / "ice.set.json").read_text(encoding="utf-8")) == {"type": "dungeonSet", "formatVersion": 1, "id": "ice", "name": "氷の洞窟", "memo": "青い", "assets": {}}
 	# 名前とメモは、保存するまで書かない
 	monkeypatch.setattr(sets.SetDialog, "values", lambda self: ("ice", dict(name="氷", memo="")))
 	gui.assets.edit_set.emit()
-	assert gui.assets.sets.currentText() == "氷" and s.dirty and "氷の洞窟" in (root / "assets" / "ice" / "set.json").read_text(encoding="utf-8")
-	assert gui.save() and "memo" not in json.loads((root / "assets" / "ice" / "set.json").read_text(encoding="utf-8"))
+	assert gui.assets.sets.currentText() == "氷" and s.dirty and "氷の洞窟" in (root / "assets" / "ice" / "ice.set.json").read_text(encoding="utf-8")
+	assert gui.save() and "memo" not in json.loads((root / "assets" / "ice" / "ice.set.json").read_text(encoding="utf-8"))
 	# やめると消さない
 	picked["answer"] = None
 	gui.assets.delete_set.emit()
