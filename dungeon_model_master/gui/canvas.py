@@ -6,7 +6,7 @@ import time
 import numpy as np
 from dungeon_kit import animation as motion
 from dungeon_kit.dungeon import SIDES, STEP, edge_key
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -19,6 +19,11 @@ from ..texture import images
 
 GAP = 4
 MOVE_TIME = 0.25
+CLOSEST, ZOOM_STEP = 10.0, 1.2		# 拡大の上限と、ホイールの 1 目盛りの倍率
+FARTHEST, BACK_STEP = 5.0, 0.5		# カメラを後ろへ下げる上限と、ホイールの 1 目盛りの長さ（m）
+SLIP = 4		# この距離（画素）を超えて動かすまでは、クリックとみなす
+WALK = {Qt.Key.Key_W: 0, Qt.Key.Key_Up: 0, Qt.Key.Key_S: 180, Qt.Key.Key_Down: 180, Qt.Key.Key_Q: -90, Qt.Key.Key_E: 90}
+TURN = {Qt.Key.Key_A: -90, Qt.Key.Key_Left: -90, Qt.Key.Key_D: 90, Qt.Key.Key_Right: 90}
 
 
 def to_qimage(image):
@@ -127,7 +132,16 @@ class Canvas(QWidget):
 
 
 class DungeonCanvas(Canvas):
-	"""迷宮の中を歩く表示。"""
+	"""迷宮の中を歩く表示。
+
+	拡大では、画像を引き伸ばさず、見える部分だけを画面の解像度で描き直す。
+	操作の参考: DungeonFloorMaster dungeon_floor_master/gui/preview.py
+	コミット: c13a12866c569982e6ba43c658326624b6e9e94d
+	変更点: 歩く操作と見る操作だけを使う。比較中は、左右の表示を同じ倍率と位置にする。扉は、パーツのアニメーションの長さで開閉する。
+	"""
+
+	zoomed = Signal()		# 倍率か、カメラを下げた長さ
+	scrolled = Signal()		# 拡大した画像の中の、表示する位置
 
 	def __init__(self, session, renderer):
 		super().__init__(session, renderer)
@@ -135,17 +149,17 @@ class DungeonCanvas(Canvas):
 		self.swing, self.travel = {}, None
 		self.clock = QTimer(self, interval=15, timeout=self._tick)
 		self.instant = False
-		# 松明や草など、続けて再生するもの。paused は P キー、frozen は AI の作業中
+		# 100% の大きさ、倍率、表示する部分の左上（全体を 1 とする）、カメラを下げた長さ（m）
+		self.canvas, self.zoom, self.corner, self.back = QSize(1, 1), 1.0, (0.0, 0.0), 0.0
+		self.pressed = None		# 押した位置。動かし始めたら None
+		# 松明や草など、続けて再生するもの。paused は「アニメーション停止」、frozen は AI の作業中
 		self.time, self.last, self.paused, self.frozen = 0.0, None, False, False
 		self.player = QTimer(self, interval=33, timeout=self._play)
-		self.keys = {
-			Qt.Key.Key_Up: lambda: self.walk(0), Qt.Key.Key_W: lambda: self.walk(0), Qt.Key.Key_Down: lambda: self.walk(180), Qt.Key.Key_S: lambda: self.walk(180),
-			Qt.Key.Key_A: lambda: self.walk(-90), Qt.Key.Key_D: lambda: self.walk(90), Qt.Key.Key_Left: lambda: self.turn(-90), Qt.Key.Key_Q: lambda: self.turn(-90),
-			Qt.Key.Key_Right: lambda: self.turn(90), Qt.Key.Key_E: lambda: self.turn(90), Qt.Key.Key_R: self.face, Qt.Key.Key_Space: self.toggle_door, Qt.Key.Key_P: self.toggle_play,
-		}
 
 	def reload(self):
 		self.scenes = {}
+		# 比較の始まりと終わりで、1 枚の大きさが変わる
+		self.scroll_to()
 		self.redraw()
 
 	def stop(self):
@@ -169,8 +183,8 @@ class DungeonCanvas(Canvas):
 		self.last = now
 		self.redraw()
 
-	def toggle_play(self):
-		self.paused = not self.paused
+	def set_paused(self, on):
+		self.paused = on
 		self.redraw()
 
 	@property
@@ -197,7 +211,7 @@ class DungeonCanvas(Canvas):
 			self.scenes[key] = preview.Scene(store, name, self.renderer)
 		self.renderer.resize(size)
 		scene = self.scenes[key]
-		image = scene.draw(self.session.view, self._openness(scene), self._eye(), self.time)
+		image = scene.draw(self.session.view, self._openness(scene), self._eye(), self.time, self.part(), self.back)
 		self.triangles = scene.triangles
 		if self.playing() and not self.player.isActive():
 			self.player.start()
@@ -207,7 +221,7 @@ class DungeonCanvas(Canvas):
 		cell, yaw, _ = self.where()
 		text = f"{preview.MAPS[self.session.view['map']].title}  {cell[0]},{cell[1]}  {'北東南西'[round(yaw / 90) % 4]}向き"
 		if self.paused and any(s.playing for s in self.scenes.values()):
-			text += "  |  再生を停止中（P で再開）"
+			text += "  |  アニメーションを停止中"
 		notes = [w["message"] for s in self.scenes.values() for w in s.warnings]
 		return "  |  ".join([text, f"三角形 {getattr(self, 'triangles', 0):,}", f"{self.elapsed:.0f} ms", *notes[:1]])
 
@@ -248,14 +262,79 @@ class DungeonCanvas(Canvas):
 			self.clock.start()
 		self.session.changed("camera")
 
+	#-----------------------------------------------------------
+	# 拡大
+
+	def extent(self):
+		"""拡大した 1 枚の (幅, 高さ)。"""
+		count = len(self.session.stores())
+		return (self.canvas.width() - GAP * (count - 1)) / count * self.zoom, self.canvas.height() * self.zoom
+
+	def room(self):
+		"""スクロールできる (横, 縦) の長さ。"""
+		return tuple(max(0.0, e - p) for e, p in zip(self.extent(), self.pane()))
+
+	def offset(self):
+		"""拡大した画像の左上から見た、表示する部分の位置。"""
+		return tuple(c * e for c, e in zip(self.corner, self.extent()))
+
+	def part(self):
+		"""表示する部分の (左, 上, 幅, 高さ)。画像の全体を 1 とする。全体を表示していれば None。"""
+		if self.zoom == 1:
+			return None
+		return *self.corner, *(p / e for p, e in zip(self.pane(), self.extent()))
+
+	def scroll_to(self, x=None, y=None):
+		"""表示する部分を動かす。画像の端で止める。"""
+		at = (min(max(o if v is None else v, 0.0), r) for v, o, r in zip((x, y), self.offset(), self.room()))
+		self.corner = tuple(a / max(1.0, e) for a, e in zip(at, self.extent()))
+		self.redraw()
+		self.scrolled.emit()
+
+	def magnify(self, zoom, pos=QPointF(0, 0)):
+		"""pos にあるものを動かさずに、倍率を変える。"""
+		zoom = min(CLOSEST, max(1.0, zoom))
+		if zoom == self.zoom:
+			return
+		# 比較中は、マウスのある側の左上から数える
+		spot = pos.x() % (self.pane()[0] + GAP), pos.y()
+		at = [o + p for o, p in zip(self.offset(), spot)]
+		rate, self.zoom = zoom / self.zoom, zoom
+		# スクロールバーの出し入れで表示範囲の大きさが変わるため、その後で位置を決める
+		self.zoomed.emit()
+		self.scroll_to(*(a * rate - p for a, p in zip(at, spot)))
+
+	def retreat(self, back):
+		"""カメラを、視線の反対へ back（m）だけ下げる。向きは変えない。"""
+		back = min(FARTHEST, max(0.0, round(back, 3)))
+		if back != self.back:
+			self.back = back
+			self.zoomed.emit()
+			self.redraw()
+
+	#-----------------------------------------------------------
+	# 移動
+
 	def walk(self, turn):
+		"""歩く。見回していた視線は、正面に戻す。閉じた扉へ前進すると扉を開け、開ききるまでは進まない。"""
 		if self.travel:
 			return
-		(c, r), _, pitch = self.where()
+		(c, r), yaw, pitch = self.where()
 		facing = self.facing()
 		side = SIDES[round((facing + turn) / 90) % 4]
-		if self.grid.passable(c, r, side, self.closed_doors()):
-			self._go((c + STEP[side][0], r + STEP[side][1]), facing, pitch)
+		door, closed = edge_key(c, r, side), self.closed_doors()
+		if turn == 0 and door in self.swing:
+			return
+		if turn == 0 and door in closed:
+			self._swing({door}, True)
+		elif self.grid.passable(c, r, side, closed):
+			self._go((c + STEP[side][0], r + STEP[side][1]), facing, 0.0)
+			self._shut()
+			return
+		elif door in closed:
+			self.session.notice.emit("扉が閉じています。扉の方を向いて前進すると、開きます")
+		if pitch or (yaw - facing) % 360:
+			self._go((c, r), facing, 0.0)
 
 	def turn(self, angle):
 		if not self.travel:
@@ -263,8 +342,8 @@ class DungeonCanvas(Canvas):
 			self._go(cell, self.facing() + angle, pitch)
 
 	def face(self):
-		cell, _, _ = self.where()
-		self._go(cell, self.facing(), preview.MAPS[self.session.view["map"]].pitch)
+		"""視線を正面に戻す。"""
+		self._go(self.where()[0], self.facing(), 0.0)
 
 	def doors(self):
 		return {k for k, kind in self.grid.edges.items() if kind == "door"}
@@ -274,36 +353,93 @@ class DungeonCanvas(Canvas):
 			return set()
 		return self.doors() - {preview.door_key(t) for t in self.session.view["openDoors"]}
 
-	def toggle_door(self):
-		(c, r), _, _ = self.where()
-		side = SIDES[round(self.facing() / 90) % 4]
-		key = edge_key(c, r, side)
-		if key not in self.doors() or key in self.swing or self.session.view["layout"]["doorsOpen"]:
-			return
-		opened = {preview.door_key(t) for t in self.session.view["openDoors"]}
-		opening = key not in opened
-		opened = opened | {key} if opening else opened - {key}
+	def _swing(self, doors, opening):
+		"""扉を開けるか閉じて、記録する。"""
+		opened = {preview.door_key(t) for t in self.session.view["openDoors"]} - {None}
+		opened = opened | doors if opening else opened - doors
 		self.session.view["openDoors"] = [",".join(map(str, k)) for k in sorted(opened)]
-		if not self.instant:
-			self.swing[key] = (opening, time.monotonic())
+		if not self.instant and not self.session.view["layout"]["doorsOpen"]:
+			self.swing.update((d, (opening, time.monotonic())) for d in doors)
 			self.clock.start()
 		self.session.changed("openDoors")
 
+	def _shut(self):
+		"""離れた扉を閉じる。今のマスに面する扉は、振り返って見られるよう、開いたままにする。"""
+		cell = self.where()[0]
+		away = {preview.door_key(t) for t in self.session.view["openDoors"]} - {None} - {edge_key(*cell, s) for s in SIDES}
+		if away:
+			self._swing(away, False)
+
+	#-----------------------------------------------------------
+	# 入力
+
 	def keyPressEvent(self, event):
-		action = self.keys.get(event.key())
-		if action and event.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier):
-			if not (event.isAutoRepeat() and event.key() == Qt.Key.Key_Space):
-				action()
+		key = event.key()
+		if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
+			super().keyPressEvent(event)
+		elif key in WALK:
+			self.walk(WALK[key])
+		elif key in TURN:
+			self.turn(TURN[key])
+		elif key == Qt.Key.Key_R:
+			if not event.isAutoRepeat():
+				self.face()
 		else:
 			super().keyPressEvent(event)
 
+	def mousePressEvent(self, event):
+		self.setFocus()
+		# AI の作業が始まって、離したことが届かなかったボタンは忘れる
+		if self.grip is None or not event.buttons() & self.grip[0]:
+			self.grip, self.pressed = (event.button(), event.position()), event.position()
+
+	def mouseReleaseEvent(self, event):
+		if self.grip and event.button() == self.grip[0]:
+			clicked, self.grip, self.pressed = self.pressed is not None, None, None
+			self.unsetCursor()
+			if clicked and event.button() == Qt.MouseButton.MiddleButton:
+				self.recover()
+
+	def mouseMoveEvent(self, event):
+		if self.grip is None or not event.buttons() & self.grip[0]:
+			return
+		if self.pressed is not None:
+			if (event.position() - self.pressed).manhattanLength() < SLIP:
+				return
+			self.pressed = None
+		super().mouseMoveEvent(event)
+
+	def recover(self):
+		"""拡大を 100% に、下げたカメラを元の位置に戻す。どちらもしていなければ、視線を正面に戻す。"""
+		if self.zoom == 1 and not self.back:
+			self.face()
+		else:
+			self.magnify(1.0)
+			self.retreat(0.0)
+
+	def wheelEvent(self, event):
+		"""拡大、縮小する。100% より小さくする代わりに、カメラを後ろへ下げる。"""
+		steps = event.angleDelta().y() / 120
+		if self.back or self.zoom == 1 and steps < 0:
+			self.retreat(self.back - steps * BACK_STEP)
+		else:
+			self.magnify(self.zoom * ZOOM_STEP ** steps, event.position())
+
 	def drag(self, button, dx, dy):
-		if button != Qt.MouseButton.RightButton or self.travel:
+		"""右ドラッグで見回す。拡大している間は、右と中のドラッグで見える所を動かすため、左ドラッグで見回す。"""
+		if button != (Qt.MouseButton.LeftButton if self.zoom > 1 else Qt.MouseButton.RightButton):
+			if button != Qt.MouseButton.LeftButton and any(self.room()):
+				self.setCursor(Qt.CursorShape.ClosedHandCursor)
+				x, y = self.offset()
+				self.scroll_to(x - dx, y - dy)
+			return
+		if self.travel:
 			return
 		_, yaw, pitch = self.where()
-		camera = self.session.view["camera"]
-		camera["yaw"] = round((yaw + dx * 0.25 + 180) % 360 - 180, 2)
-		camera["pitch"] = round(min(85.0, max(-85.0, pitch - dy * 0.25)), 2)
+		# 拡大していても、見えているものの動く速さを変えない
+		camera, step = self.session.view["camera"], 0.25 / self.zoom
+		camera["yaw"] = round((yaw + dx * step + 180) % 360 - 180, 3)
+		camera["pitch"] = round(min(85.0, max(-85.0, pitch - dy * step)), 3)
 		self.session.changed("camera")
 
 	def overlay(self, painter):

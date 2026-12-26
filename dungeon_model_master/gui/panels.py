@@ -5,7 +5,7 @@ import datetime
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
-	QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+	QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
 	QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -573,6 +573,9 @@ class HistoryPanel(QWidget):
 		self.items.currentRowChanged.connect(self._enable)
 		self.compare = QPushButton("変更前と比べる", clicked=self._compare)
 		self.restore = QPushButton("この作業の前に戻す", clicked=self._restore)
+		for button in (self.compare, self.restore):
+			# 一覧で Enter を押しただけで動かないようにする
+			button.setAutoDefault(False)
 		note = QLabel("戻した内容は、保存するとファイルに書かれます。保存した後も履歴に残り、同じ方法で取り消せます。", wordWrap=True)
 		box = QVBoxLayout(self)
 		for w in (self.items, self.compare, self.restore, note):
@@ -627,3 +630,30 @@ class HistoryPanel(QWidget):
 			text += f"\n\nその後に行った {later} 件の作業も取り消されます。"
 		if QMessageBox.question(self, "前の状態に戻す", text) == QMessageBox.StandardButton.Yes:
 			self.session.restore(work)
+
+
+class HistoryDialog(QDialog):
+	"""履歴の一覧。比較を見ながら選び直せるよう、開いたままメイン画面を操作できる。"""
+
+	def __init__(self, session, parent):
+		super().__init__(parent)
+		self.setWindowTitle("履歴")
+		self.resize(440, 560)
+		self.panel = HistoryPanel(session)
+		close = QPushButton("閉じる", clicked=self.close)
+		close.setAutoDefault(False)
+		line = QHBoxLayout()
+		line.setContentsMargins(9, 0, 9, 9)
+		line.addStretch(1)
+		line.addWidget(close)
+		box = QVBoxLayout(self)
+		box.setContentsMargins(0, 0, 0, 0)
+		box.addWidget(self.panel, 1)
+		box.addLayout(line)
+		tips.describe(self, tips.HISTORY_DIALOG)
+
+	def open_beside(self):
+		"""すでに開いていれば、手前に出す。"""
+		self.show()
+		self.raise_()
+		self.activateWindow()

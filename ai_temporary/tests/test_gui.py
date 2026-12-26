@@ -5,15 +5,16 @@ import time
 import types
 from datetime import datetime
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QMimeData, QPoint, QRect, QSettings, QTimer, Qt  # noqa: E402
-from PySide6.QtGui import QAction, QDragEnterEvent, QKeySequence  # noqa: E402
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSettings, QTimer, Qt  # noqa: E402
+from PySide6.QtGui import QAction, QDragEnterEvent, QKeySequence, QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QPushButton  # noqa: E402
 
 from dungeon_model_master import backup, changes, preview, work  # noqa: E402
 from dungeon_model_master.assets import jsonio  # noqa: E402
@@ -71,25 +72,169 @@ def key(canvas, *codes):
 
 
 def test_walk(gui):
+	"""DungeonFloorMaster と同じキーで歩く。"""
 	s, canvas = gui.session, gui.dungeon
+	told = []
+	s.notice.connect(told.append)
 	canvas.instant = True
 	s.choose_map("doors")
 	assert canvas.where() == ((2, 4), 0, 0)
-	key(canvas, Qt.Key.Key_Up, Qt.Key.Key_W)
-	# 閉じた扉は通れず、開くと通れる
+	key(canvas, Qt.Key.Key_Up)
+	# 閉じた扉へ前進すると開き、もう一度前進すると通る
 	assert canvas.where()[0] == (2, 3)
-	key(canvas, Qt.Key.Key_Space, Qt.Key.Key_Up)
+	key(canvas, Qt.Key.Key_W)
+	assert canvas.where()[0] == (2, 3) and s.view["openDoors"] == ["2,3,N"]
+	key(canvas, Qt.Key.Key_W)
 	assert canvas.where()[0] == (2, 2) and s.view["openDoors"] == ["2,3,N"]
-	key(canvas, Qt.Key.Key_A)
-	assert canvas.where()[:2] == ((1, 2), 0)
-	key(canvas, Qt.Key.Key_A, Qt.Key.Key_E, Qt.Key.Key_Right)
-	assert canvas.where()[:2] == ((1, 2), -180) or canvas.where()[:2] == ((1, 2), 180)
-	key(canvas, Qt.Key.Key_Q, Qt.Key.Key_S)
-	assert canvas.where()[0] == (1, 2)
-	canvas.drag(Qt.MouseButton.RightButton, 40, -40)
-	assert canvas.where()[1:] == (100, 10)
+	# 扉に面するマスから離れると閉じる
+	key(canvas, Qt.Key.Key_Q)
+	assert canvas.where() == ((1, 2), 0, 0) and s.view["openDoors"] == []
+	key(canvas, Qt.Key.Key_E)
+	assert canvas.where() == ((2, 2), 0, 0)
+	for code, yaw in ((Qt.Key.Key_A, -90), (Qt.Key.Key_D, 0), (Qt.Key.Key_Left, -90), (Qt.Key.Key_Right, 0)):
+		key(canvas, code)
+		assert canvas.where() == ((2, 2), yaw, 0)
+	# 横と後ろの扉は開かない
+	key(canvas, Qt.Key.Key_S)
+	assert canvas.where()[0] == (2, 2) and s.view["openDoors"] == [] and "扉が閉じています" in told[-1]
+	key(canvas, Qt.Key.Key_Space, Qt.Key.Key_P)
+	assert canvas.where()[0] == (2, 2) and s.view["openDoors"] == [] and not canvas.paused
+
+
+def test_door_opens_before_passing(gui):
+	"""開ききるまでは進まず、離れると、閉じる動きを見せる。"""
+	s, canvas = gui.session, gui.dungeon
+	gui.tabs.setCurrentIndex(1)
+	s.choose_map("doors")
+	s.view["camera"]["cell"] = [2, 3]
+	canvas.grab()
+	key(canvas, Qt.Key.Key_W, Qt.Key.Key_W)
+	assert canvas.where()[0] == (2, 3) and canvas.swing[2, 3, "N"][0]
+	wait(lambda: not canvas.swing)
+	key(canvas, Qt.Key.Key_W)
+	wait(lambda: not canvas.travel)
+	assert canvas.where()[0] == (2, 2)
+	key(canvas, Qt.Key.Key_Q)
+	assert (2, 3, "N") in canvas.swing and not canvas.swing[2, 3, "N"][0] and "2,3,N" not in s.view["openDoors"]
+
+
+def drag(canvas, button, *points):
+	"""points を順にたどって離す。"""
+	QTest.mousePress(canvas, button, pos=QPoint(*points[0]))
+	for p in points[1:]:
+		at = QPointF(*p)
+		QApplication.sendEvent(canvas, QMouseEvent(QEvent.Type.MouseMove, at, canvas.mapToGlobal(at), Qt.MouseButton.NoButton, button, Qt.KeyboardModifier.NoModifier))
+	QTest.mouseRelease(canvas, button, pos=QPoint(*points[-1]))
+
+
+def wheel(canvas, steps, at):
+	at = QPointF(*at)
+	QApplication.sendEvent(canvas, QWheelEvent(at, canvas.mapToGlobal(at), QPoint(), QPoint(0, round(steps * 120)), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+
+
+def test_look(gui):
+	"""DungeonFloorMaster と同じマウスの操作で見る。"""
+	s, canvas, stage = gui.session, gui.dungeon, gui.stage
+	R, M, L = Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton, Qt.MouseButton.LeftButton
+	gui.tabs.setCurrentIndex(1)
+	QTest.qWait(20)
+	canvas.instant = True
+	s.choose_map("room")
+	cell = canvas.where()[0]
+	# 4 画素までは、クリックとみなす
+	drag(canvas, R, (100, 100), (102, 101))
+	assert canvas.where()[1:] == (0, 0)
+	drag(canvas, R, (100, 100), (140, 80))
+	assert canvas.where()[1:] == (10, 5)
+	drag(canvas, L, (100, 100), (140, 80))
+	assert canvas.where()[1:] == (10, 5)
 	key(canvas, Qt.Key.Key_R)
+	assert canvas.where() == (cell, 0, 0)
+	# 見回した向きに最も近い方角へ歩き、視線は正面に戻る
+	canvas.drag(R, 240, 40)
+	assert canvas.where()[1:] == (60, -10) and canvas.facing() == 90
+	key(canvas, Qt.Key.Key_W)
 	assert canvas.where()[1:] == (90, 0)
+	# 拡大。マウスの下にあるものは動かない
+	size = canvas.size()
+	wheel(canvas, 4, (200, 150))
+	assert abs(canvas.zoom - 1.2 ** 4) < 1e-9 and gui.closeness.text() == "倍率 207%"
+	assert abs(canvas.corner[0] * canvas.extent()[0] - (200 * canvas.zoom - 200)) < 1.5
+	assert stage.across.isVisible() and stage.down.isVisible() and canvas.width() < size.width() and canvas.canvas == size
+	before, corner = canvas.where(), canvas.corner
+	drag(canvas, R, (200, 200), (170, 180))
+	assert canvas.where() == before and canvas.corner[0] > corner[0] and canvas.corner[1] > corner[1]
+	corner = canvas.corner
+	drag(canvas, M, (170, 180), (200, 200))
+	assert canvas.corner[0] < corner[0] and stage.across.value() == round(canvas.offset()[0])
+	drag(canvas, L, (200, 200), (240, 200))
+	assert 90 < canvas.where()[1] < 100
+	stage.across.setValue(stage.across.maximum())
+	assert abs(canvas.corner[0] + canvas.part()[2] - 1) < 0.01
+	wheel(canvas, 40, (200, 150))
+	assert canvas.zoom == 10
+	# 1 回目のクリックで拡大を、2 回目で視線を戻す
+	QTest.mouseClick(canvas, M, pos=QPoint(100, 100))
+	assert canvas.zoom == 1 and canvas.where()[1] != 90 and canvas.size() == size and not stage.across.isVisible()
+	QTest.mouseClick(canvas, M, pos=QPoint(100, 100))
+	assert canvas.where()[1:] == (90, 0)
+	# 後退
+	wheel(canvas, -3, (100, 100))
+	assert canvas.back == 1.5 and canvas.zoom == 1 and gui.closeness.text() == "後退 1.5 m"
+	wheel(canvas, -20, (100, 100))
+	assert canvas.back == 5
+	wheel(canvas, 1, (100, 100))
+	assert canvas.back == 4.5 and canvas.zoom == 1
+	QTest.mouseClick(canvas, M, pos=QPoint(100, 100))
+	assert canvas.back == 0 and gui.closeness.text() == "倍率 100%"
+
+
+def test_zoom_keeps_composition(gui):
+	"""拡大した絵は、全体の絵の同じ部分と同じ構図になる。後退すると、絵が変わる。"""
+	canvas = gui.dungeon
+	gui.tabs.setCurrentIndex(1)
+	QTest.qWait(20)
+	scene = preview.Scene(gui.session.store, S, canvas.renderer)
+	canvas.renderer.resize((800, 600))
+	whole = scene.draw(gui.session.view)
+	canvas.renderer.resize((400, 300))
+	part = scene.draw(gui.session.view, part=(0.5, 0.25, 0.25, 0.25))
+	crop = whole.crop((400, 150, 600, 300)).resize((400, 300))
+	other = whole.crop((200, 150, 400, 300)).resize((400, 300))
+	def gap(a, b):
+		return np.abs(np.asarray(a, float) - np.asarray(b, float)).mean()
+	assert gap(part, crop) < 6 and gap(part, crop) < gap(part, other) / 3
+	assert gap(scene.draw(gui.session.view), scene.draw(gui.session.view, back=3.0)) > 3
+
+
+def test_missing_pictures_keep_telling(store, app):
+	"""絵を生成していないセットは、描き直しても、理由を示し続ける。"""
+	window = windows.MainWindow(Session(store))
+	window.tabs.setCurrentIndex(1)
+	window.show()
+	for _ in range(3):
+		window.dungeon.redraw()
+		window.dungeon.grab()
+		assert "generate" in window.dungeon.pictures[0]
+	window.close()
+
+
+def test_controls(gui, ready):
+	"""操作方法は、開いたまま歩ける。AI の作業が始まると閉じる。"""
+	gui.tabs.setCurrentIndex(1)
+	button = next(b for b in gui.findChildren(QPushButton) if b.text() == "プレビューの操作方法")
+	assert {w.focusPolicy() for w in (button, gui.halt)} == {Qt.FocusPolicy.NoFocus}
+	button.click()
+	box = gui.controls
+	assert box.isVisible() and not box.isModal()
+	box.resize(620, 200)
+	QTest.qWait(20)
+	assert box.area.verticalScrollBar().maximum() > 0 and box.area.widget().width() <= box.area.viewport().width()
+	ready("work", "begin", "x")
+	gui.session.poll()
+	assert not box.isVisible()
+	ready("work", "end")
+	gui.session.poll()
 
 
 def test_animated_move(gui):
@@ -309,8 +454,65 @@ def test_starts_covered(ready, store, app):
 	window.close()
 
 
+def test_settings_only_beside_preview(gui):
+	"""右の領域は、プレビュー表示のときだけ出す。隠す設定と幅は、行き来しても保つ。"""
+	assert [gui.settings.tabText(i) for i in range(gui.settings.count())] == ["外観設定", "環境設定"]
+	gui.tabs.setCurrentIndex(1)
+	QTest.qWait(20)
+	width = gui.settings.width()
+	assert gui.settings.isVisible() and width > 100
+	gui.tabs.setCurrentIndex(0)
+	assert not gui.settings.isVisible() and not gui.settings_box.isEnabled()
+	gui.tabs.setCurrentIndex(1)
+	QTest.qWait(20)
+	assert gui.settings.isVisible() and gui.settings.width() == width and gui.settings_box.isEnabled()
+	gui.settings_box.click()
+	assert not gui.settings.isVisible()
+	for index in (0, 1):
+		gui.tabs.setCurrentIndex(index)
+		assert not gui.settings.isVisible()
+	gui.settings_box.click()
+	assert gui.settings.isVisible()
+
+
+def test_settings_width_when_opened_on_asset(store, app):
+	"""アセット表示で開いても、プレビュー表示に切り替えると、はじめの幅で出る。"""
+	session = Session(store)
+	session.set("display", "asset")
+	window = windows.MainWindow(session)
+	window.resize(1400, 640)
+	window.show()
+	QTest.qWait(20)
+	assert not window.settings.isVisible()
+	window.tabs.setCurrentIndex(1)
+	QTest.qWait(20)
+	assert 200 < window.settings.width() < 500
+	window.close()
+
+
+def test_history_dialog(gui, ready):
+	"""開いたままメイン画面を使え、AI の作業が始まると閉じる。"""
+	records = gui.records
+	button = next(b for b in gui.tabs.cornerWidget().findChildren(QPushButton) if b.text() == "履歴")
+	for index in (0, 1):
+		gui.tabs.setCurrentIndex(index)
+		button.click()
+		assert records.isVisible() and not records.isModal()
+		records.close()
+	button.click()
+	ready("work", "begin", "x")
+	gui.session.poll()
+	assert gui.guard.active and not records.isVisible()
+	ready("work", "end")
+	gui.session.poll()
+	assert not gui.guard.active and not records.isVisible()
+	button.click()
+	gui.close()
+	assert not records.isVisible()
+
+
 def test_compare_and_restore(gui, ready, snapshot, monkeypatch):
-	s, panel = gui.session, gui.history
+	s, panel = gui.session, gui.records.panel
 	before = snapshot()
 	ready("work", "begin", "壁を低く")
 	ready("set", f"{S}/parts/wall_plain", "shape.height=3")
@@ -328,6 +530,13 @@ def test_compare_and_restore(gui, ready, snapshot, monkeypatch):
 	gui.dungeon.grab()
 	left, right = gui.dungeon.pictures
 	assert left.size() == right.size() and left != right and gui.banner.isVisible() and snapshot() == after
+	# 右側で拡大しても、左右の同じ部分を同じ大きさで見せる
+	w = gui.dungeon.pane()[0]
+	wheel(gui.dungeon, 3, (w + 4 + w / 2, 100))
+	gui.dungeon.grab()
+	left, right = gui.dungeon.pictures
+	assert left.size() == right.size() and abs(gui.dungeon.corner[0] + gui.dungeon.part()[2] / 2 - 0.5) < 0.02
+	gui.dungeon.recover()
 	folder = s.comparison.folder.name
 	s.end_comparison()
 	assert not os.path.exists(folder) and len(gui.dungeon.session.stores()) == 1
@@ -587,7 +796,7 @@ def test_openings_map(gui):
 	canvas.grab()
 	key(canvas, Qt.Key.Key_W, Qt.Key.Key_W, Qt.Key.Key_W)
 	assert s.view["camera"]["cell"] == [2, 1]
-	key(canvas, Qt.Key.Key_Q, Qt.Key.Key_W, Qt.Key.Key_E, Qt.Key.Key_W)
+	key(canvas, Qt.Key.Key_A, Qt.Key.Key_W, Qt.Key.Key_D, Qt.Key.Key_W)
 	assert s.view["camera"]["cell"] == [1, 1]
 	assert panel.combos["bridge"].findData("bridge") > 0 and panel.combos["upperWall"].findData("wall_upper") > 0 and panel.combos["stairsUp"].findData("stairs_up") > 0
 	for part, slot in (("stairs_down", "stairsDown"), ("ceiling_grate", "grate"), ("ceiling", "ceiling")):
@@ -603,17 +812,17 @@ def test_openings_map(gui):
 
 @pytest.mark.skipif(not gpu(), reason="この環境では OpenGL 3.3 を使えない")
 def test_decor_keeps_moving(gui):
-	"""灯りと草は動き続け、P で止まる。動くもののないマップでは描き直さない。"""
+	"""灯りと草は動き続け、「アニメーション停止」で止まる。動くもののないマップでは描き直さない。"""
 	canvas = gui.dungeon
 	gui.tabs.setCurrentIndex(1)
 	gui.session.choose_map("decor")
 	wait(lambda: canvas.time > 0.1)
-	QTest.keyClick(canvas, Qt.Key.Key_P)
+	gui.halt.click()
 	QTest.qWait(80)
 	still = canvas.time
 	QTest.qWait(120)
 	assert canvas.time == still and "停止中" in canvas.describe() and not canvas.player.isActive()
-	QTest.keyClick(canvas, Qt.Key.Key_P)
+	gui.halt.click()
 	wait(lambda: canvas.time > still)
 	gui.session.choose_map("corridor")
 	wait(lambda: not canvas.player.isActive())

@@ -1,6 +1,7 @@
 """迷宮のプレビュー。確認用のマップ、表示設定、セットのパーツを並べた場面。CLI と GUI で共有する。"""
 
 import copy
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -188,6 +189,35 @@ def _rgb(text, power=1.0):
 	return tuple(int(text[i:i + 2], 16) / 255 * power for i in (1, 3, 5))
 
 
+@dataclass
+class Lens(Camera):
+	"""画像の一部だけを、描く大きさいっぱいに写すカメラ。構図を変えずに、細部まで描くために使う。
+
+	fov は写す部分の画角、shift は全体の中央から見た写す部分の中央（視線の長さを 1 としたときの、右と上へのずれ）。
+	手順の参考: DungeonFloorMaster dungeon_floor_master/preview/scene.py（コミット c13a12866c569982e6ba43c658326624b6e9e94d）。変更なし。
+	"""
+
+	shift: tuple = (0.0, 0.0)
+
+	@classmethod
+	def of(cls, camera, part, aspect):
+		"""part は写す部分の (左, 上, 幅, 高さ)。画像の全体を 1 とする。aspect は全体の縦横比。"""
+		left, top, w, h = part
+		tall = math.tan(math.radians(camera.fov) / 2)
+		return cls(camera.eye, camera.look, math.degrees(2 * math.atan(tall * h)), ((2 * left + w - 1) * tall * aspect, (1 - 2 * top - h) * tall))
+
+	def axes(self):
+		"""空は、この視線を画面の中央として描かれる。"""
+		right, up, look = super().axes()
+		return right, up, look + right * self.shift[0] + up * self.shift[1]
+
+	def matrix(self, aspect, *planes):
+		out, tall = Camera(self.eye, self.look, self.fov).matrix(aspect, *planes), math.tan(math.radians(self.fov) / 2)
+		out[0] -= out[3] * self.shift[0] / (tall * aspect)
+		out[1] -= out[3] * self.shift[1] / tall
+		return out
+
+
 def camera_state(view):
 	"""(マス, 向き, 上下)。省略した値はマップの開始位置から補う。"""
 	place, c = MAPS[view["map"]], view["camera"]
@@ -280,14 +310,16 @@ class Scene:
 			states = images.state(self.store, target)
 			if any(s["state"] == "stale" for s in states):
 				self.warnings.append({"code": "stale", "target": str(target), "message": "設定が変わっています。dmm generate で作り直してください"})
-			self.variants[name] = []
+			keys = []
 			look = parts.finish(target.format.fill(self.store.load(target)))
 			for s in states:
 				key = f"{name}_{s['variant']}" if s["variant"] else name
 				data = [images.load(self.store, target, s["variant"], layer) for layer in ("color", "normal")]
 				self.textures[key] = [Image.fromarray(images.to_bytes(a)) for a in (data[0], data[1] * 0.5 + 0.5)]
 				self.finishes[key] = look
-				self.variants[name].append(key)
+				keys.append(key)
+			# 読めなかったときに空の一覧を残すと、次の描画で落ちる
+			self.variants[name] = keys
 		return self.variants[name]
 
 	def names(self, mesh, pick, mix):
@@ -484,8 +516,12 @@ class Scene:
 			rows.append(particle.sprites(members[0][1], time, [m[0].matrix for m in members], [m[2] for m in members], layers, ambient, [m[3].lamps for m in members]))
 		return self.sheets[key], np.concatenate(rows)
 
-	def draw(self, view, openness=None, eye=None, time=0.0):
-		"""openness は扉の境界 → 開き具合（0～1）。eye は (マス, 向き, 上下) で、移動の途中の値も使える。time は再生の時刻（秒）。"""
+	def draw(self, view, openness=None, eye=None, time=0.0, part=None, back=0.0):
+		"""openness は扉の境界 → 開き具合（0～1）。eye は (マス, 向き, 上下) で、移動の途中の値も使える。time は再生の時刻（秒）。
+
+		part は、画像の一部を拡大して描くときの (左, 上, 幅, 高さ)。画像の全体を 1 とする。
+		back は、カメラを視線の反対へ下げる長さ（m）。光の位置と、灯りの選び方は変えない。
+		"""
 		key = jsonio.dumps({k: view[k] for k in ("map", "use", "layout")})
 		if key != self.key:
 			self.warnings.clear()
@@ -528,7 +564,10 @@ class Scene:
 		for item in self.doors:
 			action = self.opening(item.part)
 			groups += self._posed(item, motion.pose({**action, "loop": False}, action["duration"] * amounts[item.door]) if action else {}, pictures, layout["variants"], seen(self._look(item)))
-		return self.renderer.draw(groups, Camera(at, look, camera["fov"]), light, background, view["texture"]["normal"], sky, sprites=self._sprites(time, sharp, light, seen), tone=tone, time=time, fields=self.fields)
+		lens = Camera(at - look * back, look, camera["fov"])
+		if part:
+			lens = Lens.of(lens, part, self.renderer.size[0] / self.renderer.size[1] * part[3] / part[2])
+		return self.renderer.draw(groups, lens, light, background, view["texture"]["normal"], sky, sprites=self._sprites(time, sharp, light, seen), tone=tone, time=time, fields=self.fields)
 
 
 def merge(base, change):

@@ -59,7 +59,7 @@ def test_everything_is_described(gui):  # noqa: F811
 	assert all(t.tabBar().tabToolTip(i) for t in (gui.tabs, gui.settings) for i in range(t.count()))
 	for menu in (a.menu() for a in gui.menuBar().actions()):
 		assert [a.text() for a in menu.actions() if not a.isSeparator() and not tips.action_message(a)] == []
-	for items in (gui.assets.items, gui.maps.walls, gui.maps.objects, gui.history.items):
+	for items in (gui.assets.items, gui.maps.walls, gui.maps.objects, gui.records.panel.items):
 		assert tips.message(items)
 
 
@@ -77,8 +77,8 @@ def test_shows_at_once_and_hides(gui):  # noqa: F811
 	enter(gui.split.handle(1))
 	assert shown(gui) == tips.BORDER
 	assert "入力できる範囲: 0～20" in tips.message(gui.lights.loaders["light.power"][0])
-	gui.history.items.setCurrentRow(-1)
-	assert not gui.history.compare.isEnabled() and "今は使えません: 一覧から" in tips.message(gui.history.compare)
+	gui.records.panel.items.setCurrentRow(-1)
+	assert not gui.records.panel.compare.isEnabled() and "今は使えません: 一覧から" in tips.message(gui.records.panel.compare)
 
 
 @screen

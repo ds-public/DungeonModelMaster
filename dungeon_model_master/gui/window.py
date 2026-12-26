@@ -15,8 +15,10 @@ from ..errors import ToolError
 from ..shape.parts import lively
 from . import placement, start, theme, tips
 from .canvas import DungeonCanvas, PartCanvas, TextureCanvas
-from .panels import AssetList, HistoryPanel, LabelBar, LightPanel, MapPanel, scroll
+from .controls import ControlDialog
+from .panels import AssetList, HistoryDialog, LabelBar, LightPanel, MapPanel, scroll
 from .session import BACKUPS
+from .stage import Stage
 from .tips import Tips
 
 STALE = 600
@@ -311,10 +313,11 @@ class MainWindow(QMainWindow):
 		self.tabs.addTab(self._dungeon_page(), "プレビュー")
 		self.tabs.setCurrentIndex(0 if session.view["display"] == "asset" else 1)
 		self.tabs.currentChanged.connect(self._tab)
-		self.assets, self.maps, self.lights, self.history = AssetList(session, self.renderer), MapPanel(session), LightPanel(session), HistoryPanel(session)
+		self.assets, self.maps, self.lights, self.records = AssetList(session, self.renderer), MapPanel(session), LightPanel(session), HistoryDialog(session, self)
+		self.controls = ControlDialog(self)
 		self.assets.use.connect(self._use)
 		self.settings = QTabWidget()
-		for w, text in ((scroll(self.maps), "迷宮"), (scroll(self.lights), "光と空気"), (self.history, "履歴")):
+		for w, text in ((scroll(self.maps), "外観設定"), (scroll(self.lights), "環境設定")):
 			self.settings.addTab(w, text)
 		self.banner = QWidget()
 		self.banner.setStyleSheet("background: #2C4C70; color: white;")
@@ -339,6 +342,7 @@ class MainWindow(QMainWindow):
 		self.split.setCollapsible(1, False)
 		self.setCentralWidget(self.split)
 		self.tabs.setCornerWidget(self._corner())
+		self._show_settings()
 		self.info, self.news = QLabel(""), QLabel("")
 		theme.paint(self.news, "color: {notice};")
 		self.statusBar().addWidget(self.info, 1)
@@ -425,6 +429,7 @@ class MainWindow(QMainWindow):
 		"""部品とメニューに説明を付ける。左右の領域の中身は、それぞれが付ける。"""
 		tips.describe(self, tips.WINDOW)
 		tips.put(self.tips_box, tips.SWITCH)
+		tips.put(self.closeness, tips.CLOSENESS)
 		tips.describe_tabs(self.tabs.tabBar(), tips.TABS)
 		tips.describe_tabs(self.settings.tabBar(), tips.PAGES)
 		for i in range(1, self.split.count()):
@@ -471,27 +476,60 @@ class MainWindow(QMainWindow):
 		box.setSpacing(0)
 		line = QHBoxLayout()
 		line.setContentsMargins(8, 5, 8, 5)
-		line.addWidget(QLabel("↑↓ W S 移動　 A D 横移動　 ←→ Q E 旋回　 右ドラッグ 見回す　 R 正面　 Space 扉　 P 再生と停止"), 1)
+		self.closeness = QLabel("")
+		self.dungeon.zoomed.connect(self._closeness)
+		self._closeness()
+		line.addWidget(self.closeness, 1)
 		instant = QCheckBox("瞬時に動く")
 		instant.toggled.connect(lambda v: setattr(self.dungeon, "instant", v))
 		line.addWidget(instant)
 		box.addLayout(line)
-		box.addWidget(self.dungeon, 1)
+		self.stage = Stage(self.dungeon)
+		box.addWidget(self.stage, 1)
+		line = QHBoxLayout()
+		line.setContentsMargins(8, 4, 8, 4)
+		self.halt = QCheckBox("アニメーション停止")
+		self.halt.toggled.connect(self.dungeon.set_paused)
+		for w in (self.halt, QPushButton("プレビューの操作方法", clicked=self.show_controls)):
+			# 押した後も、歩くキーが効くようにする
+			w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+			line.addWidget(w)
+		line.addStretch(1)
+		box.addLayout(line)
 		return page
 
+	def _closeness(self):
+		view = self.dungeon
+		self.closeness.setText(f"後退 {view.back:.1f} m" if view.back else f"倍率 {round(view.zoom * 100)}%")
+
+	def show_controls(self):
+		"""操作方法を開く。すでに開いていれば、手前に出す。"""
+		self.controls.show()
+		self.controls.raise_()
+
 	def _corner(self):
-		"""左右の領域を隠す切り替え。"""
+		"""履歴を開くボタンと、左右の領域を隠す切り替え。"""
 		corner = QWidget()
 		line = QHBoxLayout(corner)
 		line.setContentsMargins(0, 0, 6, 0)
-		for widget, text in ((self.assets, "一覧"), (self.settings, "設定")):
-			box = QCheckBox(text, checked=True)
-			box.toggled.connect(widget.setVisible)
+		# 押しても、迷宮のキー操作の入力先を変えない
+		line.addWidget(QPushButton("履歴", clicked=self.records.open_beside, focusPolicy=Qt.FocusPolicy.NoFocus))
+		self.list_box, self.settings_box = QCheckBox("一覧", checked=True), QCheckBox("設定", checked=True)
+		self.list_box.toggled.connect(self.assets.setVisible)
+		self.settings_box.toggled.connect(self._show_settings)
+		for box in (self.list_box, self.settings_box):
 			line.addWidget(box)
 		return corner
 
+	def _show_settings(self, _=None):
+		"""右の領域はプレビューの設定なので、プレビュー表示のときだけ出す。"""
+		preview = self.tabs.currentIndex() == 1
+		self.settings_box.setEnabled(preview)
+		self.settings.setVisible(preview and self.settings_box.isChecked())
+
 	def _tab(self, index):
 		self.session.set("display", "asset" if index == 0 else "dungeon")
+		self._show_settings()
 		if index == 1:
 			self.dungeon.setFocus()
 
@@ -531,6 +569,10 @@ class MainWindow(QMainWindow):
 				self._close_popups()
 				# 覆いより手前に、説明を残さない
 				Tips.shared().hide()
+			if work["state"] == "active":
+				# 別の窓は覆いで暗くできないため、閉じる
+				self.records.close()
+				self.controls.close()
 			self.guard.active = self.dungeon.frozen = self.asset.frozen = True
 			self.dungeon.stop()
 			self.asset.play.setChecked(False)
@@ -649,6 +691,8 @@ class MainWindow(QMainWindow):
 			# 用意の途中で閉じると、変更の有無を確かめられない
 			event.ignore()
 			return
+		self.records.close()
+		self.controls.close()
 		QApplication.instance().removeEventFilter(self.guard)
 		try:
 			placement.remember(self, self.session.store)
