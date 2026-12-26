@@ -402,6 +402,37 @@ def test_assignment(gui):
 	assert maps.combos["door"].currentData() is None
 
 
+def test_animation_starts_when_chosen(gui, ready):
+	"""アニメーションを選ぶと再生する。繰り返さないものは 1 回で止まり、繰り返すものは続ける。"""
+	ready("work", "end")
+	s, view = gui.session, gui.asset
+	s.poll()
+	gui.tabs.setCurrentIndex(0)
+	s.select(f"{S}/animations/gate_close")
+	assert view.play.isChecked() and view.part.time == 0
+	wait(lambda: not view.play.isChecked(), 8)
+	assert view.part.time == view.duration == 0.9
+	# 読み直しでは、もう一度再生せず、終わりの形を保つ
+	s.reload()
+	assert not view.play.isChecked() and view.part.time == 0.9
+	# 選び直すと、始めから再生する
+	s.select(f"{S}/animations/gate_close")
+	assert view.play.isChecked() and view.part.time == 0
+	s.select(f"{S}/animations/grass_sway")
+	view._show_time(view.duration - 0.05)
+	wait(lambda: 0 < view.part.time < 1, 8)
+	assert view.play.isChecked()
+	s.reload()
+	assert view.play.isChecked() and view.part.time > 0
+	# ほかの種類を選ぶと止まる。隠れている間に選んだものは、表示したときに始める
+	s.select(f"{S}/parts/chest")
+	assert not view.play.isChecked() and view.part.time == 0
+	gui.tabs.setCurrentIndex(1)
+	s.select(f"{S}/animations/gate_open")
+	gui.tabs.setCurrentIndex(0)
+	assert view.play.isChecked() and view.part.time < 0.5
+
+
 def test_asset_view(gui, ready):
 	s, view = gui.session, gui.asset
 	ready("export", S)
@@ -414,6 +445,8 @@ def test_asset_view(gui, ready):
 			view.canvas().grab()
 			assert view.canvas().pictures and not isinstance(view.canvas().pictures[0], str), (target, view.canvas().pictures)
 	s.select(f"{S}/animations/door_open")
+	view.play.setChecked(False)
+	view.time.setValue(0)
 	first = view.part.grab().toImage()
 	view.play.setChecked(True)
 	wait(lambda: not view.play.isChecked(), 8)

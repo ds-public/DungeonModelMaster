@@ -197,12 +197,12 @@ class AssetView(QWidget):
 			box.addWidget(w)
 		box.addWidget(self.stack, 1)
 		box.addWidget(self.play_bar)
-		self.duration, self.loop = 1.0, False
+		self.duration, self.loop, self.ticked = 1.0, False, None
 		tips.describe(self, tips.VIEW, fields=tips.VIEW_FIELDS)
-		session.selected.connect(lambda _: self.load())
+		session.selected.connect(lambda _: (self.load(), self._begin()))
 		session.reloaded.connect(self.load)
 		session.comparisonChanged.connect(self.load)
-		session.amended.connect(lambda _: self.load())
+		session.amended.connect(lambda _: (self.load(), self._begin()))
 		session.relabeled.connect(lambda _: self._pins())
 		self.load()
 
@@ -226,6 +226,8 @@ class AssetView(QWidget):
 		moving = kind == "particles" or kind == "parts" and target is not None and self._lively(target)
 		self.flow.setVisible(moving)
 		self.stream.start() if moving else self.stream.stop()
+		# 選んだままの読み直しでは、再生を続ける
+		going = (self.part.time, self.play.isChecked()) if kind == "animations" and target == self.part.animation else (0.0, False)
 		self.play.setChecked(False)
 		self.stack.setCurrentWidget(self.texture if kind == "textures" else self.part)
 		try:
@@ -244,8 +246,8 @@ class AssetView(QWidget):
 				action = target.format.fill(store.load(target))
 				self.duration, self.loop = action["duration"], action["loop"]
 				self.part.show_target(Target(target.set, "parts", action["target"]), target)
-				self.time.setValue(0)
-				self._seek(0)
+				self._show_time(min(going[0], self.duration))
+				self.play.setChecked(going[1])
 			elif kind == "particles":
 				store = next((s for s in reversed(self.session.stores()) if s.exists(target)), self.session.store)
 				names = [b["name"] for b in store.load(target)["behaviors"]]
@@ -291,25 +293,52 @@ class AssetView(QWidget):
 		self.last = now
 
 	def _seek(self, value):
-		self.part.time = value / 1000 * self.duration
-		self.label.setText(f"{self.part.time:.2f} / {self.duration:.2f} 秒")
+		self._at(value / 1000 * self.duration)
+
+	def _at(self, time):
+		self.part.time = time
+		self.label.setText(f"{time:.2f} / {self.duration:.2f} 秒")
 		self.part.redraw()
 
 	def _play(self, on):
 		self.play.setText("停止" if on else "再生")
+		self.ticked = None
 		if on:
-			if self.time.value() >= 1000:
-				self.time.setValue(0)
+			if self.part.time >= self.duration:
+				self._show_time(0.0)
 			self.clock.start()
 		else:
 			self.clock.stop()
 
+	def _show_time(self, time):
+		"""時刻を変え、つまみも合わせる。つまみの目盛りで、時刻が丸められないようにする。"""
+		with QSignalBlocker(self.time):
+			self.time.setValue(round(time / self.duration * 1000))
+		self._at(time)
+
+	def _begin(self):
+		"""選んだアニメーションを、始めから再生する。繰り返さないものは、1 回で止まる。"""
+		target = self.session.target()
+		if target and target.kind == "animations" and self.session.store.exists(target):
+			self.play.setChecked(False)
+			self._show_time(0.0)
+			self.play.setChecked(True)
+
+	def showEvent(self, event):
+		super().showEvent(event)
+		self._begin()
+
 	def _tick(self):
-		value = self.time.value() + max(1, round(16 / self.duration))
-		if value >= 1000 and self.loop:
-			value = 0
-		self.time.setValue(min(value, 1000))
-		if value >= 1000:
+		now, before = time.monotonic(), self.ticked
+		self.ticked = now
+		if before is None or self.frozen or not self.isVisible():
+			return
+		# 画面が長く止まった後に、動きが飛ばないようにする
+		at = self.part.time + min(now - before, 0.2)
+		if at >= self.duration and self.loop:
+			at %= self.duration
+		self._show_time(min(at, self.duration))
+		if at >= self.duration:
 			self.play.setChecked(False)
 
 	def canvas(self):
@@ -687,7 +716,6 @@ class MainWindow(QMainWindow):
 				self.controls.close()
 			self.guard.active = self.dungeon.frozen = self.asset.frozen = True
 			self.dungeon.stop()
-			self.asset.play.setChecked(False)
 			self.overlay.start(work if work["state"] == "active" else None, busy)
 		else:
 			self.guard.active = self.dungeon.frozen = self.asset.frozen = False
