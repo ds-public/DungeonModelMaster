@@ -12,7 +12,7 @@ from dungeon_kit import animation as motion
 from dungeon_kit import boards, catalog, fbx, model
 from dungeon_kit.mesh import placement, problems
 
-from ..assets import editing, formats, jsonio
+from ..assets import editing, environments, formats, jsonio
 from ..assets.store import Target
 from ..errors import ToolError
 from ..shape import effects, parts
@@ -139,6 +139,11 @@ def _overlays(store, set_name):
 	return formats.SET.fill(store.load(Target(set_name)))["overlays"]
 
 
+def _airs(store, set_name):
+	"""環境の一覧。利用先で補わなくて済むよう、省いた項目も書く。名前と説明は、空なら書かない。"""
+	return [{k: v for k, v in e.items() if v or k not in formats.LABELS} for e in environments.filled(store.load(Target(set_name)))]
+
+
 def _texture_folders(store, set_name, old):
 	"""テクスチャ名 → 置き場所。複数の種類で使うものは、最初の種類に置く。
 
@@ -155,6 +160,10 @@ def _texture_folders(store, set_name, old):
 		out.setdefault(texture, BACKDROP_FOLDER)
 	for texture in _overlays(store, set_name):
 		out.setdefault(texture, OVERLAY_FOLDER)
+	airs = _airs(store, set_name)
+	fallen = {t for e in airs for t in e.get("screen", {}).get("texture", ())}
+	for texture in environments.textures(airs):
+		out.setdefault(texture, OVERLAY_FOLDER if texture in fallen else BACKDROP_FOLDER)
 	return out
 
 
@@ -176,7 +185,7 @@ def build(store, set_name, names=None, old=None):
 		part_items.append({"id": name, **_labels(part), "kind": part["kind"], "description": part["description"], "mesh": path, "bounds": _bounds(mesh.position),
 			"triangles": mesh.triangles, "materials": mesh.materials, "slots": part["materials"]})
 	switched = sorted({t for p in scope.values() for t in parts.switched(store, Target(set_name), p)})
-	for texture in dict.fromkeys([*(t for m in meshes.values() for t in m.materials), *switched, *(t for v in particles.values() for t in effects.textures(v)), *_backdrops(store, set_name), *_overlays(store, set_name)]):
+	for texture in dict.fromkeys([*(t for m in meshes.values() for t in m.materials), *switched, *(t for v in particles.values() for t in effects.textures(v)), *_backdrops(store, set_name), *_overlays(store, set_name), *environments.textures(_airs(store, set_name))]):
 		materials[texture] = _texture(store, Target(set_name, "textures", texture), folders[texture], out)
 	for name, part in scope.items():
 		if "shape" in part:
@@ -208,7 +217,7 @@ def build(store, set_name, names=None, old=None):
 	whole = formats.SET.fill(store.load(Target(set_name)))
 	value = {"type": "dungeonPartList", "formatVersion": catalog.VERSION, "set": set_name, **_labels(whole), "cell": whole["cell"],
 		"materials": list(materials.values()), "parts": part_items, "particles": [_particle(store, set_name, n, v, out) for n, v in particles.items()],
-		**({"backdrops": whole["backdrops"]} if whole["backdrops"] else {}), **({"overlays": whole["overlays"]} if whole["overlays"] else {}), "files": {}}
+		**({"backdrops": whole["backdrops"]} if whole["backdrops"] else {}), **({"overlays": whole["overlays"]} if whole["overlays"] else {}), "environments": _airs(store, set_name), "files": {}}
 	return value, out
 
 
@@ -293,12 +302,16 @@ def renew(store, set_name, targets):
 		else:
 			names.add(target.name)
 	names &= {*listed["parts"], *listed["particles"]}
+	# 環境で使い始めた絵は、パーツを書き出すときに、一緒に書き出す
+	missing = set(environments.textures(_airs(store, set_name))) - {m["id"] for m in old["materials"]}
+	if missing and not names:
+		names = {*listed["parts"][:1]} or {*listed["particles"][:1]}
 	if names:
 		export(store, set_name, sorted(names))
 
 
 def relabel(store, set_name):
-	"""書き出し済みの一覧の、表示用の名前とメモだけを、今の内容に揃える。変えたら True。モデルや画像は作り直さない。"""
+	"""書き出し済みの一覧の、表示用の名前とメモと、環境だけを、今の内容に揃える。変えたら True。モデルや画像は作り直さない。"""
 	path = store.root / "output" / set_name / LIST
 	value = read_list(path.parent, set_name)
 	if value is None:
@@ -314,6 +327,10 @@ def relabel(store, set_name):
 				labels = _labels(store.load(Target(set_name, kind, item["id"])))
 				# 書き出したときと同じ並びにする
 				value[key][i] = {k: v for one, old in rest.items() for k, v in ((one, old), *(labels.items() if one == "id" else ()))}
+	airs = _airs(store, set_name)
+	if set(environments.textures(airs)) <= {m["id"] for m in value["materials"]}:
+		files = value.pop("files")
+		value.update(environments=airs, files=files)
 	out = jsonio.dumps(value).encode("utf-8")
 	if out == data:
 		return False
@@ -396,7 +413,7 @@ def delivery(store, set_name, value=None, fresh=None):
 	# パーティクルも、Unity 側に再生するものができるまで渡さない
 	for item in value.get("particles", []):
 		files.pop(item["file"], None)
-	return {**{k: v for k, v in value.items() if k not in ("particles", "backdrops", "overlays")}, "parts": listed_parts, "files": dict(sorted(files.items()))}, lambda name: models[name] if name in models else read(name)
+	return {**{k: v for k, v in value.items() if k not in ("particles", "backdrops", "overlays", "environments")}, "parts": listed_parts, "files": dict(sorted(files.items()))}, lambda name: models[name] if name in models else read(name)
 
 
 def deliver(store, set_name, destination, value=None, fresh=None, dry_run=False):

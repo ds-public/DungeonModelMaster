@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from dungeon_kit import catalog, particle
 
 from ..errors import ToolError
-from . import fields, formats, jsonio
+from . import environments, fields, formats, jsonio
 from .places import SET, STATE, set_file
 
 
@@ -177,10 +177,14 @@ def check(target, value):
 		return issues
 	if value[target.key] != target.label:
 		fields.problem(issues, "name_mismatch", (target.key,), f"ファイルの名前 {target.label} と一致していません")
-	special = {"textures": _check_texture, "parts": _check_part, "animations": _check_animation, "particles": _check_particle}.get(target.kind)
+	special = {"sets": _check_set, "textures": _check_texture, "parts": _check_part, "animations": _check_animation, "particles": _check_particle}.get(target.kind)
 	if special:
 		special(value, issues)
 	return issues
+
+
+def _check_set(value, issues):
+	environments.check(environments.listed(value), issues)
 
 
 def _check_texture(value, issues):

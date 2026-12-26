@@ -10,6 +10,7 @@ from dungeon_kit.dungeon import SIDES, STEP, Assignment, Grid, arrange, viewpoin
 from PIL import Image
 
 from dungeon_model_master import preview
+from dungeon_model_master.assets import environments, formats
 from dungeon_model_master.errors import ToolError
 
 from test_shape import gpu, ready  # noqa: F401
@@ -102,7 +103,6 @@ def test_passable():
 
 
 def test_easing_ends():
-	from dungeon_model_master.assets import formats
 	names = next(iter(formats.EASE.options for _ in (0,)))
 	assert set(names) == set(motion.EASE)
 	for f in motion.EASE.values():
@@ -140,8 +140,11 @@ def test_view_settings():
 	for bad in ({"map": "none"}, {"fog": {"start": 9, "end": 3}}, {"light": {"power": -1}}, {"unknown": 1}, []):
 		with pytest.raises(ToolError):
 			preview.check_view(bad, "x")
-	merged = preview.merge(full, {"fog": {"end": 20}})
-	assert merged["fog"]["end"] == 20 and merged["fog"]["start"] == full["fog"]["start"] and full["fog"]["end"] != 20
+	# 光やフォグは環境で決まり、表示設定には、保存せずに試す値だけを書く
+	assert not set(full) & set(formats.AIR)
+	base = environments.default()
+	tried = preview.dressed(preview.merge(full, {"fog": {"end": 20}}), base)
+	assert tried["fog"] == {**base["fog"], "end": 20} and tried["light"] == base["light"] and "fog" not in full and tried["fall"] is None
 
 
 def shot(dmm, *args):

@@ -39,8 +39,9 @@ AI はこのコマンドだけで、作成、確認、修正、書き出しを�
 | `render texture <対象>` | 色、法線、高さ、点光源を当てた画像（`--layer color\|normal\|height\|lit\|all`）。`--tile 2x2` で継ぎ目を、`--variant base --variant b` で絵柄違いを並べて確認できる |
 | `render part <対象>` | パーツ単体の画像。`--angles 4` で複数方向を 1 枚に並べる（片面だけの壁は、表側を左右に振って見る）。`--yaw`、`--pitch` で向きを、`--sharp` で画素のくっきり表示を指定する。`--animation cycle --time 0.5` で、アニメーションの途中の姿勢を見る。`--animation` を省くとパーツの既定の動きになり、流れる絵も `--time` に従う |
 | `render particle <対象>` | パーティクルの画像。`--time` で時刻、`--frames 8 --step 0.1` で時刻を変えて並べる枚数と間隔、`--behavior` で挙動、`--background dark\|gray\|light` で背景を指定する。`--with torch:fire` で、パーツの取り付け位置に付けて描く |
-| `render dungeon` | 迷宮の画像。`--view current` で人間と同じ視点、`--map`、`--cell`、`--yaw`、`--pitch` で任意の視点。`--map all` で全マップを並べ、`--set-view fog.end=20` のように表示設定を変えられる。`--time` で、灯りや草など、続けて動くものの時刻（秒）を指定する |
+| `render dungeon` | 迷宮の画像。`--view current` で人間と同じ視点、`--map`、`--cell`、`--yaw`、`--pitch` で任意の視点。`--map all` で全マップを並べ、`--set-view environment=garden` でセットの環境を選び、`--set-view time=night` で見る時間帯を決める。`--set-view fog.end=20` のように、保存せずに値を試すこともできる。`--time` で、灯りや草など、続けて動くものの時刻（秒）を指定する |
 | `texture read <対象> --rect x,y,w,h` | 画素値と、座標の目盛りを付けた拡大画像（`--zoom 8`、`--layer color\|height`、`--variant`）。画素値は 4096 画素まで |
+| `environment list <セット>` | 環境（光、フォグ、空、色味、画面の演出）の一覧。省いた項目は既定値で補う |
 | `history [対象]` | 変更の履歴。新しい順に 20 件。`--limit` で件数を変える |
 | `diff <対象> [--with 番号]` | その番号の変更を行う前と今の、値の差と並べた画像。省略時は、見た目に影響した最後の変更と比べる。テクスチャは、変わった範囲が狭ければ拡大図も付ける |
 
@@ -56,6 +57,9 @@ AI はこのコマンドだけで、作成、確認、修正、書き出しを�
 | `exclude <対象>` | ファイルを残したまま、セットが参照しないようにする。パーツなら、そのパーツを動かすアニメーションも外す。ほかで使っていれば止める |
 | `include <対象>` | 除外したものを、使っているものごと戻す。セットを指定すると、フォルダにあるすべてを戻す |
 | `apply <対象> --file 変更.json` | 複数の項目をまとめて変更（JSON Merge Patch） |
+| `environment add <セット> <識別名> name=広間 fog.end=20 …` | 環境を加える。`--from <識別名>` で複製する。`--file 一覧.json` なら、配列に書いたものをまとめて加える（DungeonFloorMaster の `dfm environment convert` の出力も読める） |
+| `environment set <セット> <識別名> <項目>=<値> …` | 環境の変更。時間帯ごとの値は `times.night.fog.color=#102040`、背景の絵は `sky.layers=[{"texture":"mountains","top":10}]`、画面の演出は `screen.texture=["snow"] screen.motion=snow` のように指定する。`--unset <項目>` で既定値に戻し、`--unset screen` で演出をなくす |
+| `environment move <セット> <識別名> <位置>`、`remove <セット> <識別名>` | 並べ替え（先頭が、選ばないときに使うもの）と削除。最後の 1 つは消せない |
 | `generate [対象]` | テクスチャの生成。変更の影響を受けるものだけを作り直す。`--force` ですべて作り直す |
 | `texture set-pixels <対象> --file 内容.json` | 画素の書き換え。内容は `{layer, x, y, rows}` か、その配列 |
 | `texture copy-rect <対象> --from x,y,w,h --to x,y` | 範囲の複製。`--feather` で縁をなじませ、`--layers` で色と高さを選ぶ |

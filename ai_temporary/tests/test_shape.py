@@ -387,8 +387,8 @@ def check_delivery(source, folder):
 			del part["idle"]
 	for item in old.pop("particles"):
 		del old["files"][item["file"]]
-	# 背景と、画面に降らせる絵の一覧も、Unity 用のツールが扱えないため渡さない
-	del old["backdrops"], old["overlays"]
+	# 背景と、画面に降らせる絵の一覧と、環境も、Unity 用のツールが扱えないため渡さない
+	del old["backdrops"], old["overlays"], old["environments"]
 	assert {k: v for k, v in new.items() if k not in ("parts", "files")} == {k: v for k, v in old.items() if k not in ("parts", "files")}
 	for a, b in zip(old["parts"], new["parts"], strict=True):
 		assert {k: v for k, v in a.items() if k != "mesh"} == {k: v for k, v in b.items() if k != "mesh"}

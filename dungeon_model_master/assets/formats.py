@@ -1,5 +1,9 @@
 """各アセットの形式。項目、範囲、既定値の正本で、capabilities もここから出力する。"""
 
+import copy
+
+from dungeon_kit import daytime
+
 from .fields import OMIT, REQUIRED, Cell, Choice, Color, Flag, Mapping, Name, Number, Record, Sequence, Text, Union
 
 VERSION = 1
@@ -55,6 +59,91 @@ DECOR = {"torch": part_ref("object"), "grass": part_ref("object"), "runeFloor": 
 # 灯りと装飾のマップに置くパーティクル
 PARTICLES = {k: Name(OMIT, ref="particles") for k in ("fire", "mist", "dust")}
 
+# 環境の組。プレビューの表示設定（preview.VIEW）でも、試しに重ねる値の形式として使う。DungeonFloorMaster の floor/environment.py と揃える
+PICTURE = Record({
+	"texture": Name(ref="textures", doc="絵"),
+	"bottom": number(0, -90, 200, "下端の高さ（m）。far なら地平からの角度（度）"),
+	"top": number(8, -90, 200, "上端の高さ"),
+	"repeat": integer(0, 0, 64, "1 周で繰り返す数。0 なら絵の縦横比から決め、90 度ごとに同じ絵にする"),
+	"turn": number(0, -360, 360, "回す角度（度）"),
+	"color": Color("#FFFFFF", "絵に掛ける色"),
+	"haze": number(0, 0, 1, "フォグの色を重ねる割合"),
+	"far": Flag(False, "山や雲など、はるか遠くの絵。高さを角度で指定する"),
+})
+AIR = {
+	"light": record({
+		"on": Flag(True),
+		"kind": Choice(["point", "spot"], "point"),
+		"color": Color("#FFDEA9"),
+		"power": number(1.6, 0, 20, "明るさ"),
+		"range": number(14, 0.5, 50, "届く距離の目安（m）"),
+		"angle": number(38, 5, 80, "スポットの片側の角度（度）"),
+		"offset": vector(3, -5, 5, [0.8, 0.9, 0.6], "視点から見た右、上、前への距離（m）"),
+	}, "視点に付いて動く光源"),
+	"ambient": record({"color": Color("#C8E0E0"), "power": number(0.38, 0, 5)}, "環境光"),
+	"sun": record({
+		"on": Flag(False, "太陽や月の光。天井のない場所にだけ当たる"),
+		"color": Color("#FFF4DC"),
+		"power": number(1, 0, 20, "明るさ"),
+		"yaw": number(135, -360, 360, "光の来る方角（度）。0 が北、右回り"),
+		"pitch": number(50, 0, 90, "高さの角度（度）"),
+	}, "太陽と月"),
+	"fog": record({"on": Flag(True), "color": Color("#000000"), "start": number(5, 0, 200), "end": number(27, 0.1, 500), "reach": number(1, 0.1, 3, "start と end に掛ける倍率")}, "フォグ"),
+	"sky": record({
+		"kind": Choice(["dark", "sky", "backdrop"], "dark", "天井のない場所の上側。dark は闇に溶け、sky は空を描く。backdrop は空と背景の絵を描き、遠くのものを絵に溶かす"),
+		"top": Color("#0B1230"),
+		"horizon": Color("#232B42"),
+		"darkStart": number(3.5, 0, 50, "闇に溶け始める高さ（m）"),
+		"darkEnd": number(10, 0.1, 100, "溶けきる高さ（m）"),
+		"mist": number(0.4, 0, 1, "backdrop のとき、遠くのものと背景の絵に、フォグの色を重ねる割合"),
+		"tint": Color("#FFFFFF", "背景の絵に掛ける色"),
+		"layers": Sequence(PICTURE, 0, 4, [], "背景の絵。奥から順に並べる"),
+	}, "天井のない場所の上側"),
+	"tone": record({"saturation": number(1, 0, 3, "鮮やかさ"), "brightness": number(1, 0, 3), "contrast": number(1, 0, 3), "tint": Color("#FFFFFF", "画面全体に掛ける色")}, "画面全体の色味"),
+}
+
+
+def _partly(group):
+	"""どの項目も省略でき、省いても補わない組。"""
+	out = {}
+	for key, field in group.fields.items():
+		out[key] = copy.copy(field)
+		out[key].default = OMIT
+	return Record(out, OMIT, group.doc)
+
+
+PARTLY = {k: _partly(v) for k, v in AIR.items()}
+# 画面の演出の動かし方 → 省いた項目の値。動かし方ごとに、合う大きさや数が違う
+MOTIONS = {
+	"leaf": {"density": 30, "size": [0.025, 0.1], "speed": 1, "wind": 0.15, "color": "#FFFFFF", "glow": 0},
+	"snow": {"density": 180, "size": [0.01, 0.055], "speed": 1, "wind": 0.1, "color": "#FFFFFF", "glow": 0},
+	"spore": {"density": 50, "size": [0.03, 0.12], "speed": 1, "wind": 0.05, "color": "#FFFFFF", "glow": 1.2},
+}
+# 動かし方を変えたときに、合う値へ変える項目
+SUITED = ("density", "size", "glow")
+SCREEN = {
+	"texture": Sequence(Name(ref="textures"), 1, 8, doc="降らせる絵。複数を混ぜられる"),
+	"motion": Choice(tuple(MOTIONS), doc="動かし方。leaf は揺れながら落ち、snow はまっすぐ落ち、spore は漂って明滅する。省いた項目は、動かし方に合わせて補う"),
+	"density": integer(OMIT, 1, 300, "画面の中に同時に見える数"),
+	"size": vector(2, 0.001, 0.5, OMIT, "奥の粒と手前の粒の大きさ。画面の高さに対する割合"),
+	"speed": number(OMIT, 0, 5, "速さの倍率"),
+	"wind": number(OMIT, -3, 3, "横へ流れる強さ。負で左"),
+	"color": Color(OMIT, "絵に掛ける色"),
+	"glow": number(OMIT, 0, 5, "暗い所でも光って見える強さ"),
+}
+ENVIRONMENTS = 16
+ENVIRONMENT = Record({
+	"id": Name(doc="マップのデータから参照する名前。変えると、作成済みのマップが見つけられなくなる"),
+	"name": Text("", "表示用の名前。空なら id を出す", NAME_LIMIT, True),
+	"memo": Text("", "説明。マップエディタの一覧で、マウスを重ねたときに出す", MEMO_LIMIT),
+	"time": Choice(daytime.CHOICES, "custom", "時間帯。custom は、下の値をそのまま使う。clock は、ゲームの時刻に従う。ほかは、その時間帯の決まった値を重ねる"),
+	**AIR,
+	"times": record({t: Record(PARTLY, OMIT) for t in daytime.TIMES}, "時間帯ごとに変える値。時間帯の決まった値の上に重ねる"),
+	"screen": Record(SCREEN, OMIT, "画面の最も手前に降らせる、葉、雪、胞子などの演出。項目ごとなければ、何も降らせない"),
+})
+# 環境を書いていないセットの一覧
+FIRST = [{"id": "base", "name": "基本"}]
+
 # {id}.set.json の一覧で、セットに含めるかを決める種類。質感（styles）は、使うテクスチャに付いてくるため、一覧に書かない
 LISTED = ("textures", "parts", "animations", "particles")
 SET = asset("dungeonSet", {
@@ -80,6 +169,7 @@ SET = asset("dungeonSet", {
 	}, "プレビューの初期割り当て"),
 	"backdrops": Sequence(Name(ref="textures"), 0, 16, [], "屋外の背景に使う絵。パーツで使っていなくても書き出す"),
 	"overlays": Sequence(Name(ref="textures"), 0, 32, [], "葉や雪など、画面の手前に降らせる絵。パーツで使っていなくても書き出す"),
+	"environments": Sequence(ENVIRONMENT, 1, ENVIRONMENTS, FIRST, "環境。マップエディタで、フロアやマスごとに選んで使う。先頭が、選ばないときに使うもの。dmm environment で変える"),
 }, "id", False)
 
 STYLE = asset("dungeonStyle", {

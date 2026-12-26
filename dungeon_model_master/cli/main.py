@@ -11,7 +11,7 @@ from dungeon_kit import particle
 from dungeon_kit.render import Renderer
 
 from .. import __version__, changes, compare, export, opened, preview, renders, work
-from ..assets import about, editing, formats, gathering, history, jsonio, links, lock
+from ..assets import about, editing, environments, formats, gathering, history, jsonio, links, lock
 from ..assets.places import adopt
 from ..assets.store import Store, parse_target, slots
 from ..errors import ToolError
@@ -71,6 +71,32 @@ def build_parser():
 	p = add("apply", run_apply, "複数の項目をまとめて変更", True)
 	p.add_argument("target")
 	p.add_argument("--file", required=True, help="JSON Merge Patch。- で標準入力")
+	p = add("environment", None, "パーツセットの環境（光、フォグ、空、色味、画面の演出）の一覧と変更")
+	kinds = p.add_subparsers(dest="what", required=True, parser_class=Arguments)
+
+	def add_environment(name, run, text, writes=True):
+		p = kinds.add_parser(name, help=text, description=text)
+		p.set_defaults(run=run, writes=writes)
+		p.add_argument("set")
+		if writes:
+			p.add_argument("--dry-run", action="store_true", help="保存せず、変わる内容だけを返す")
+		return p
+
+	add_environment("list", run_environment_list, "既定値を補った一覧", False)
+	p = add_environment("add", run_environment_add, "環境を加える")
+	p.add_argument("id", nargs="?", help="識別名。--file のときは省く")
+	p.add_argument("items", nargs="*", metavar="項目=値", help="例: name=広間 fog.end=20 times.night.fog.end=12")
+	p.add_argument("--from", dest="source", metavar="id", help="複製する環境")
+	p.add_argument("--file", help="環境の配列を書いた JSON。- で標準入力。まとめて加える")
+	p = add_environment("set", run_environment_set, "環境の項目を変える")
+	p.add_argument("id")
+	p.add_argument("items", nargs="*", metavar="項目=値")
+	p.add_argument("--unset", action="append", default=[], metavar="項目", help="項目を取り除き、既定値に戻す。screen で、画面の演出をなくす")
+	p = add_environment("move", run_environment_move, "並びを変える。先頭が、選ばないときに使うもの")
+	p.add_argument("id")
+	p.add_argument("number", type=number(0, 15), help="先頭を 0 とする位置")
+	p = add_environment("remove", run_environment_remove, "環境を消す")
+	p.add_argument("id")
 	p = add("rename", run_rename, "改名し、参照も直す", True)
 	p.add_argument("target")
 	p.add_argument("name")
@@ -383,6 +409,50 @@ def run_set(args, store):
 	if not items and not args.unset:
 		raise ToolError("arguments", "変更する項目を指定してください")
 	return edited(editing.Editor(store, args.dry_run).set(parse_target(args.target), items, args.unset), args)
+
+
+def run_environment_list(args, store):
+	target = parse_target(args.set)
+	if target.kind != "sets" or not store.exists(target):
+		raise ToolError("not_found", "セットが見つかりません", args.set)
+	items = environments.filled(store.load(target))
+	return 0, {"set": target.set, "environments": items}, [f"{i}: {e['id']}{'  ' + e['name'] if e['name'] else ''}  time={e['time']}{'  screen=' + e['screen']['motion'] if 'screen' in e else ''}" for i, e in enumerate(items)], []
+
+
+def _environments(args, store, action):
+	return edited(editing.Editor(store, args.dry_run).environments(parse_target(args.set), action), args)
+
+
+def run_environment_add(args, store):
+	if (args.id is None) == (args.file is None) or args.file and (args.source or args.items):
+		raise ToolError("arguments", "id と --file のどちらか 1 つを指定してください。--file は、ほかの指定と一緒に使えません")
+	given = read_input(args.file) if args.file else None
+	if args.file and not (isinstance(given, list) and all(isinstance(v, dict) for v in given)):
+		raise ToolError("arguments", "環境の配列を書いてください", args.file)
+
+	def action(items):
+		for item in given or ():
+			environments.add(items, item)
+		if given is None:
+			base = {k: v for k, v in items[environments.find(items, args.source)].items() if k not in ("name", "memo")} if args.source else {}
+			environments.add(items, {**base, "id": args.id})
+			environments.put(items[-1], dict(assignments(args.items)))
+	return _environments(args, store, action)
+
+
+def run_environment_set(args, store):
+	given = {**dict(assignments(args.items)), **dict.fromkeys(args.unset)}
+	if not given:
+		raise ToolError("arguments", "変更する項目を指定してください")
+	return _environments(args, store, lambda items: environments.put(items[environments.find(items, args.id)], given))
+
+
+def run_environment_move(args, store):
+	return _environments(args, store, lambda items: environments.move(items, environments.find(items, args.id), args.number))
+
+
+def run_environment_remove(args, store):
+	return _environments(args, store, lambda items: environments.remove(items, environments.find(items, args.id)))
 
 
 def run_apply(args, store):

@@ -5,16 +5,16 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
-from dungeon_kit import air, boards, daytime, particle
+from dungeon_kit import air, boards, daytime, overlay, particle
 from dungeon_kit import animation as motion
 from dungeon_kit.dungeon import DEEP, STEP, YAW, Assignment, Grid, Item, Openings, arrange, edge_key, viewpoint
 from dungeon_kit.mesh import placement
 from dungeon_kit.render import LAMPS, Camera, Lamp, Lighting, Look, flowing
 from PIL import Image
 
-from .assets import formats, jsonio
-from .assets.fields import Choice, Color, Flag, Name, Record, Sequence, Text
-from .assets.formats import integer, number, part_ref, record, vector
+from .assets import environments, formats, jsonio
+from .assets.fields import Choice, Flag, Name, Record, Sequence, Text
+from .assets.formats import integer, number, part_ref, record
 from .assets.places import STATE
 from .assets.store import Target
 from .errors import ToolError
@@ -122,45 +122,10 @@ VIEW = Record({
 		"tiers": integer(2, 1, 4, "天井がないときに壁を積む段数"),
 		"doorsOpen": Flag(False),
 	}),
-	"time": Choice(("custom", *daytime.TIMES), "custom", "時間帯。custom は、下の設定をそのまま使う。ほかは、光、フォグ、空、色味に、時間帯の値を重ねる"),
-	"light": record({
-		"on": Flag(True),
-		"kind": Choice(["point", "spot"], "point"),
-		"color": Color("#FFDEA9"),
-		"power": number(1.6, 0, 20, "明るさ"),
-		"range": number(14, 0.5, 50, "届く距離の目安（m）"),
-		"angle": number(38, 5, 80, "スポットの片側の角度（度）"),
-		"offset": vector(3, -5, 5, [0.8, 0.9, 0.6], "視点から見た右、上、前への距離（m）"),
-	}),
-	"ambient": record({"color": Color("#C8E0E0"), "power": number(0.38, 0, 5)}),
-	"sun": record({
-		"on": Flag(False, "太陽や月の光。天井のない場所にだけ当たる"),
-		"color": Color("#FFF4DC"),
-		"power": number(1, 0, 20, "明るさ"),
-		"yaw": number(135, -360, 360, "光の来る方角（度）。0 が北、右回り"),
-		"pitch": number(50, 0, 90, "高さの角度（度）"),
-	}),
-	"fog": record({"on": Flag(True), "color": Color("#000000"), "start": number(5, 0, 200), "end": number(27, 0.1, 500), "reach": number(1, 0.1, 3, "start と end に掛ける倍率")}),
-	"sky": record({
-		"kind": Choice(["dark", "sky", "backdrop"], "dark", "天井のないマップの上側。dark は闇に溶け、sky は空を描く。backdrop は空と背景の絵を描き、遠くのものを絵に溶かす"),
-		"top": Color("#0B1230"),
-		"horizon": Color("#232B42"),
-		"darkStart": number(3.5, 0, 50, "闇に溶け始める高さ（m）"),
-		"darkEnd": number(10, 0.1, 100, "溶けきる高さ（m）"),
-		"mist": number(0.4, 0, 1, "backdrop のとき、遠くのものと背景の絵に、フォグの色を重ねる割合"),
-		"tint": Color("#FFFFFF", "背景の絵に掛ける色"),
-		"layers": Sequence(Record({
-			"texture": Name(doc="セットのテクスチャ"),
-			"bottom": number(0, -90, 200, "下端の高さ（m）。far なら地平からの角度（度）"),
-			"top": number(8, -90, 200, "上端の高さ"),
-			"repeat": integer(0, 0, 64, "1 周で繰り返す数。0 なら絵の縦横比から決め、90 度ごとに同じ絵にする"),
-			"turn": number(0, -360, 360, "回す角度（度）"),
-			"color": Color("#FFFFFF", "絵に掛ける色"),
-			"haze": number(0, 0, 1, "フォグの色を重ねる割合"),
-			"far": Flag(False, "山や雲など、はるか遠くの絵。高さを角度で指定する"),
-		}), 0, 4, [], "背景の絵。奥から順に並べる"),
-	}),
-	"tone": record({"saturation": number(1, 0, 3, "鮮やかさ"), "brightness": number(1, 0, 3), "contrast": number(1, 0, 3), "tint": Color("#FFFFFF", "画面全体に掛ける色")}),
+	"environment": Name(formats.OMIT, doc="パーツセットの環境（光、フォグ、空、色味、画面の演出）の id。省略時は先頭のもの"),
+	"time": Choice(daytime.TIMES, daytime.DEFAULT, "ゲームの時刻に従う環境（time が clock）を見る時間帯"),
+	# 環境に、保存せずに重ねて試す値。画面では使わない
+	**formats.PARTLY,
 	"texture": record({"sharp": Flag(False, "画素をくっきり表示する"), "normal": Flag(True, "法線マップを使う")}),
 })
 
@@ -172,10 +137,11 @@ def check_view(value, label):
 	if issues:
 		raise ToolError("format_invalid", "表示設定に誤りがあります", label, issues)
 	full = VIEW.fill(value)
-	for low, high, text in ((full["fog"]["start"], full["fog"]["end"], "fog.end は fog.start より大きくしてください"), (full["sky"]["darkStart"], full["sky"]["darkEnd"], "sky.darkEnd は sky.darkStart より大きくしてください")):
-		if low >= high:
-			raise ToolError("format_invalid", text, label)
-	if any(v["bottom"] >= v["top"] for v in full["sky"]["layers"]):
+	for group, low, high in (("fog", "start", "end"), ("sky", "darkStart", "darkEnd")):
+		own = full.get(group, {})
+		if low in own and high in own and own[low] >= own[high]:
+			raise ToolError("format_invalid", f"{group}.{high} は {group}.{low} より大きくしてください", label)
+	if any(v["bottom"] >= v["top"] for v in full.get("sky", {}).get("layers", ())):
 		raise ToolError("format_invalid", "sky.layers の top は bottom より大きくしてください", label)
 	return full
 
@@ -189,9 +155,22 @@ def current_view(store):
 	path = view_path(store)
 	if not path.is_file():
 		raise ToolError("no_view", "GUI の表示状態がまだ保存されていません")
-	value = jsonio.load(path, "view.json")
+	value = settled(jsonio.load(path, "view.json"))
 	check_view(value, "view.json")
 	return value
+
+
+def settled(value):
+	"""以前の版が個人用の表示設定に書いた、光やフォグなどを取り除く。今は、パーツセットの環境で決める。"""
+	if not isinstance(value, dict):
+		return value
+	return {k: v for k, v in value.items() if k not in formats.AIR and (k, v) != ("time", "custom")}
+
+
+def dressed(view, environment):
+	"""表示設定に、環境の、実際に使う値を重ねる。fall は画面の演出で、なければ None。environment は environments.full の値。"""
+	trial = {g: view[g] for g in formats.AIR if g in view}
+	return {**view, **environments.shown(environment, view["time"], trial), "fall": environment.get("screen")}
 
 
 def _rgb(text, power=1.0):
@@ -254,14 +233,13 @@ def has_ceiling(view):
 
 
 def fog_reach(view):
-	"""フォグの設定で決まる、見える距離（m）。時間帯の値も含める。フォグがなければ None。"""
-	fog = daytime.settings(view, daytime.chosen(view["time"]))["fog"]
+	"""フォグの設定で決まる、見える距離（m）。フォグがなければ None。view は dressed の値。"""
+	fog = view["fog"]
 	return fog["end"] if fog["on"] else None
 
 
 def lighting(view, look, ahead, right, eye):
-	"""(光の設定, 背景の色, 空, 色味)。空は、背景の絵を使うなら sky の設定のまま返す。"""
-	view = {**view, **daytime.settings(view, daytime.chosen(view["time"]))}
+	"""(光の設定, 背景の色, 空, 色味)。空は、背景の絵を使うなら sky の設定のまま返す。view は dressed の値。"""
 	light, ambient, fog, sky = view["light"], view["ambient"], view["fog"], view["sky"]
 	offset = light["offset"]
 	power = light["power"] if light["on"] else 0
@@ -300,6 +278,17 @@ class Scene:
 		self.flows, self.tiled = {}, set()
 		self.particles, self.sheets, self.backdrops = {}, {}, {}
 		self.groups = self.doors = self.key = self.closed = None
+		self.fallen, self.fall, self.overlay, self.airs, self.last = {}, None, overlay.Overlay(), None, None
+
+	def forget_airs(self):
+		"""環境だけが変わったときに、パーツを読み直さずに、次の描画で読み直す。"""
+		self.airs = None
+
+	def dress(self, view):
+		"""表示設定に、セットの環境を重ねる。"""
+		if self.airs is None:
+			self.airs = environments.filled(self.store.load(Target(self.set_name)))
+		return dressed(view, environments.pick(self.airs, view.get("environment")))
 
 	def refresh(self):
 		"""ファイルが変わったときに、読み直す。"""
@@ -488,7 +477,7 @@ class Scene:
 	@property
 	def playing(self):
 		"""動き続けるものがあるか。"""
-		return bool(self.groups and (self.clouds or any(clip or self._flows(item.part) or any("sway" in i for i in self.part(item.part).get("assembly", ())) for item, clip, _ in self.moving) or any("flicker" in light for _, light, *_ in self.lights)))
+		return bool(self.groups and (self.fall or self.clouds or any(clip or self._flows(item.part) or any("sway" in i for i in self.part(item.part).get("assembly", ())) for item, clip, _ in self.moving) or any("flicker" in light for _, light, *_ in self.lights)))
 
 	def _look(self, item):
 		"""置いたものに当たる光を決める (届く点光源の番号, 環境光)。"""
@@ -545,12 +534,55 @@ class Scene:
 			rows.append(particle.sprites(members[0][1], time, [m[0].matrix for m in members], [m[2] for m in members], layers, ambient, [m[3].lamps for m in members]))
 		return self.sheets[key], np.concatenate(rows)
 
+	def _fallen(self, names):
+		"""降らせる絵をまとめたものと、その枚数。使えるものがなければ None。"""
+		names = tuple(names)
+		if names not in self.fallen:
+			found = []
+			for name in names:
+				if self.store.exists(Target(self.set_name, "textures", name)):
+					found.append(self.textures[self._textures(name)[0]][0])
+				else:
+					self.warnings.append({"code": "screen_missing", "target": self.set_name, "message": f"画面に降らせる絵 {name} が見つかりません"})
+			self.fallen[names] = (self.renderer.sheet(found), len(found)) if found else None
+		return self.fallen[names]
+
+	def _overlay(self, view, light, spot, cell, yaw, pitch, time, part):
+		"""画面の最も手前に重ねる粒。明るさは、いるマスに合わせる。spot は、いるマスに当たる光。
+
+		手順の参考: DungeonFloorMaster dungeon_floor_master/preview/scene.py の _screen。変更点: 環境を 1 つだけ使うため、入れ替えの途中を扱わない。
+		"""
+		sheet = self._fallen(self.fall["texture"]) if self.fall else None
+		if sheet is None:
+			return None
+		up, down = (light.ambient_up, light.ambient_down) if spot.ambient_up is None else (spot.ambient_up, spot.ambient_down)
+		around = np.add(up, down) / 2 + np.multiply(light.color, 0.4) + (0 if has_ceiling(view) else np.multiply(light.sun[1], 0.7))
+		for i, lamp in enumerate(light.lamps):
+			if spot.lamps >> i & 1:
+				near = np.linalg.norm(np.subtract(lamp.position, light.position)) / lamp.range
+				around = around + np.multiply(lamp.color, 0.3 * max(0.0, 1 - near ** 4) ** 2 / (1 + 10 * near * near))
+		size, aspect = self.cell["size"], self.renderer.size[0] / self.renderer.size[1]
+		if part:
+			aspect *= part[3] / part[2]
+		step = None if self.last is None else max(0.0, time - self.last)
+		self.last = time
+		rows = self.overlay.rows({**self.fall, "color": _rgb(self.fall["color"])}, time, aspect, yaw, pitch, (cell[0] * size, -cell[1] * size), around, 1.0, sheet[1], step)
+		if part:
+			# 位置と大きさは、画面の高さの半分を 1 とする
+			rows[:, 0] -= (2 * part[0] + part[2] - 1) * aspect
+			rows[:, 1] -= 1 - 2 * part[1] - part[3]
+			rows[:, :4] /= part[3]
+		return sheet[0], rows, self.overlay.light
+
 	def draw(self, view, openness=None, eye=None, time=0.0, part=None, back=0.0):
 		"""openness は扉の境界 → 開き具合（0～1。裏から開けた扉は負）。eye は (マス, 向き, 上下) で、移動の途中の値も使える。time は再生の時刻（秒）。
 
 		part は、画像の一部を拡大して描くときの (左, 上, 幅, 高さ)。画像の全体を 1 とする。
 		back は、カメラを視線の反対へ下げる長さ（m）。光の位置と、灯りの選び方は変えない。
+		view は、check_view の値なら、セットの環境を重ねて使う。dressed の値なら、そのまま使う。
 		"""
+		view = view if "fall" in view else self.dress(view)
+		self.fall = view["fall"]
 		key = jsonio.dumps({k: view[k] for k in ("map", "use", "layout")})
 		if key != self.key:
 			self.warnings.clear()
@@ -594,12 +626,17 @@ class Scene:
 			amount = amounts[item.door]
 			action = self.opening(item.part, amount < 0)
 			groups += self._posed(item, motion.pose({**action, "loop": False}, action["duration"] * abs(amount)) if action else {}, pictures, layout["variants"], seen(self._look(item)))
+		# 移動の途中では、近いほうのマスに当たる光を使う
+		stand = tuple(round(v) for v in cell)
+		zone = self.zones.get(stand)
+		spot = Look(*(zone or (None, None)), sum(1 << k for k, i in enumerate(near) if stand in self.reach[i]))
+		fall = self._overlay(view, light, spot, cell, yaw, pitch, time, part)
 		lens = Camera(at - look * back, look, camera["fov"])
 		distance = view.get("distance")
 		if part or distance:
 			part = part or (0, 0, 1, 1)
 			lens = Lens.of(lens, part, self.renderer.size[0] / self.renderer.size[1] * part[3] / part[2], distance + back if distance else air.FAR)
-		return self.renderer.draw(groups, lens, light, background, view["texture"]["normal"], sky, sprites=self._sprites(time, sharp, light, seen), tone=tone, time=time, fields=self.fields)
+		return self.renderer.draw(groups, lens, light, background, view["texture"]["normal"], sky, sprites=self._sprites(time, sharp, light, seen), tone=tone, time=time, fields=self.fields, overlay=fall)
 
 
 def merge(base, change):

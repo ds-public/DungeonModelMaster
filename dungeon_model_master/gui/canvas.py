@@ -162,6 +162,13 @@ class DungeonCanvas(Canvas):
 		self.scroll_to()
 		self.redraw()
 
+	def refresh_airs(self):
+		"""環境だけを読み直す。最初の変更で下書きに移っても、パーツは読み直さない。"""
+		for scene in self.scenes.values():
+			scene.store = self.session.store if len(self.scenes) == 1 and not self.session.comparison else scene.store
+			scene.forget_airs()
+		self.redraw()
+
 	def stop(self):
 		"""動きを打ち切り、最後の状態にする。"""
 		self.clock.stop()

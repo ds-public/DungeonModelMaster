@@ -17,7 +17,8 @@ from ..shape.parts import lively
 from . import placement, sets, start, theme, tips
 from .canvas import DungeonCanvas, PartCanvas, TextureCanvas
 from .controls import ControlDialog
-from .panels import AssetList, HistoryDialog, LightPanel, MapPanel, PreviewDialog, TIMES, scroll
+from .environments import EnvironmentPanel
+from .panels import AssetList, HistoryDialog, MapPanel, PreviewDialog, TIMES, scroll
 from .properties import PropertyPanel
 from .qt_dialogs import FileDialog
 from .session import BACKUPS
@@ -358,7 +359,7 @@ class MainWindow(QMainWindow):
 		self.tabs.addTab(self._dungeon_page(), "プレビュー")
 		self.tabs.setCurrentIndex(0 if session.view["display"] == "asset" else 1)
 		self.tabs.currentChanged.connect(self._tab)
-		self.assets, self.maps, self.lights, self.records = AssetList(session, self.renderer), MapPanel(session), LightPanel(session), HistoryDialog(session, self)
+		self.assets, self.maps, self.lights, self.records = AssetList(session, self.renderer), MapPanel(session), EnvironmentPanel(session), HistoryDialog(session, self)
 		self.controls = ControlDialog(self)
 		self.assets.use.connect(self._use)
 		for signal, run, title in ((self.assets.add, self._add_parts, "パーツを追加"), (self.assets.exclude, session.exclude, "パーツセットから除外"),
@@ -413,6 +414,9 @@ class MainWindow(QMainWindow):
 		session.viewChanged.connect(self._changed)
 		session.reloaded.connect(self.dungeon.reload)
 		session.amended.connect(lambda _: self.dungeon.reload())
+		session.aired.connect(lambda: (self.dungeon.refresh_airs(), self._show_view()))
+		session.relabeled.connect(lambda _: self._show_view())
+		session.reloaded.connect(self._show_view)
 		session.comparisonChanged.connect(self._comparison)
 		session.workChanged.connect(lambda _: self._cover())
 		session.asked.connect(self._asked)
@@ -448,6 +452,7 @@ class MainWindow(QMainWindow):
 
 	def _drop(self):
 		self.properties.commit()
+		self.lights.commit()
 		if self._choose("未保存の変更", "保存していない変更を破棄しますか？", "最後に保存した内容に戻します。", "破棄") == 0:
 			self.session.discard()
 
@@ -482,7 +487,7 @@ class MainWindow(QMainWindow):
 		"""部品とメニューに説明を付ける。左右の領域の中身は、それぞれが付ける。"""
 		tips.describe(self, tips.WINDOW)
 		tips.put(self.tips_box, tips.SWITCH)
-		for w, text in ((self.closeness, tips.CLOSENESS), (self.whole, tips.WHOLE), (self.clock, tips.CLOCK), (self.distance, tips.DISTANCE)):
+		for w, text in ((self.closeness, tips.CLOSENESS), (self.whole, tips.WHOLE), (self.air, tips.AIR), (self.clock, tips.CLOCK), (self.distance, tips.DISTANCE)):
 			tips.put(w, text)
 		tips.describe_tabs(self.tabs.tabBar(), tips.TABS)
 		tips.describe_tabs(self.settings.tabBar(), tips.PAGES)
@@ -538,6 +543,8 @@ class MainWindow(QMainWindow):
 		self._closeness()
 		self.whole = QCheckBox("全体表示")
 		self.whole.toggled.connect(lambda on: self.session.set("screen.whole", on))
+		self.air = QComboBox(sizeAdjustPolicy=QComboBox.SizeAdjustPolicy.AdjustToContents)
+		self.air.activated.connect(lambda _: (self.lights.commit(), self.session.choose_air(self.air.currentData())))
 		self.clock = QComboBox()
 		for key, text in TIMES.items():
 			self.clock.addItem(text, key)
@@ -555,9 +562,9 @@ class MainWindow(QMainWindow):
 		row.addWidget(self.meters)
 		instant = QCheckBox("瞬時に動く")
 		instant.toggled.connect(lambda v: setattr(self.dungeon, "instant", v))
-		for w in (self.closeness, self.whole, QPushButton("設定…", clicked=lambda: PreviewDialog(self.session, self).exec()), self.clock, self.auto, reach, instant):
+		for w in (self.closeness, self.whole, QPushButton("設定…", clicked=lambda: PreviewDialog(self.session, self).exec()), self.air, self.clock, self.auto, reach, instant):
 			line.addWidget(w)
-		for w in (*bar.findChildren(QAbstractButton), self.clock, self.distance):
+		for w in (*bar.findChildren(QAbstractButton), self.air, self.clock, self.distance):
 			# 押した後も、歩くキーが効くようにする
 			w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 		box.addWidget(bar)
@@ -577,12 +584,19 @@ class MainWindow(QMainWindow):
 
 	def _show_view(self):
 		"""プレビューの上の欄を、表示設定に合わせる。"""
-		view = self.session.view
+		view = self.session.dressed()
 		screen, distance, fog = view["screen"], view.get("distance"), preview.fog_reach(view)
 		value = distance or fog or preview.FAR
-		blockers = [QSignalBlocker(w) for w in (self.whole, self.clock, self.auto, self.distance)]
+		blockers = [QSignalBlocker(w) for w in (self.whole, self.air, self.clock, self.auto, self.distance)]
 		self.whole.setChecked(screen["whole"])
+		items = self.session.airs()
+		index = self.session.air_index(items)
+		self.air.clear()
+		for item in items:
+			self.air.addItem(item.get("name") or item["id"], item["id"])
+		self.air.setCurrentIndex(index)
 		self.clock.setCurrentIndex(self.clock.findData(view["time"]))
+		self.clock.setEnabled(items[index].get("time") == "clock")
 		self.auto.setChecked(distance is None)
 		self.distance.setValue(round(value))
 		del blockers
@@ -631,6 +645,7 @@ class MainWindow(QMainWindow):
 	def _try(self, title, run, *given):
 		"""パーツセットの操作を行う。できなければ、理由を画面の中央に示す。"""
 		self.properties.commit()
+		self.lights.commit()
 		try:
 			run(*given)
 		except (ToolError, OSError) as e:
@@ -675,7 +690,7 @@ class MainWindow(QMainWindow):
 			self.session.gather(plan)
 
 	def _changed(self, path):
-		if path.split(".")[0] in ("", "screen", "time", "distance", "fog"):
+		if path.split(".")[0] in ("", "screen", "time", "distance", "environment"):
 			self._show_view()
 		if path != "display":
 			if path in ("", "map"):
@@ -727,6 +742,7 @@ class MainWindow(QMainWindow):
 		"""AI が作業を始めようとしている。未保存の変更があれば、扱いを尋ねる。"""
 		session = self.session
 		self.properties.commit()
+		self.lights.commit()
 		if not session.dirty:
 			# 開いているメニューと確認画面は、作業中の表示を出すときに閉じる
 			session.answer(True)
@@ -765,6 +781,7 @@ class MainWindow(QMainWindow):
 		"""保存する。外でも変わっていれば、どちらを残すかを尋ねる。保存できたら True。"""
 		session = self.session
 		self.properties.commit()
+		self.lights.commit()
 		if not session.dirty:
 			return True
 		if session.save():
@@ -796,6 +813,7 @@ class MainWindow(QMainWindow):
 	def settle(self):
 		"""未保存の変更があれば、保存、破棄、キャンセルを尋ねる。続けてよければ True。"""
 		self.properties.commit()
+		self.lights.commit()
 		if not self.session.dirty:
 			return True
 		choice = self._choose("未保存の変更", "変更があります。保存しますか？", "破棄すると、最後に保存した後の変更は失われます。", "保存", "破棄")

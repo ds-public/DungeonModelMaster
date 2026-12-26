@@ -4,14 +4,13 @@
 未保存の変更がある間だけ、store は一時フォルダに置いた下書きになる。
 """
 
-import copy
 import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import backup, changes, compare, opened, preview, work
-from ..assets import formats, history, jsonio, links, lock
+from ..assets import environments, formats, history, jsonio, links, lock
 from ..assets.places import STATE
 from ..assets.editing import Editor
 from ..assets.store import Target, check, parse_target, upgrade
@@ -23,7 +22,6 @@ POLL = 400
 SAVE_DELAY = 500
 BACKUPS, BACKUP = (0, 5, 10, 30, 60), 10		# 未保存の変更のバックアップを残す間隔（分）の選択肢と、既定。0 は残さない
 LABELED = ("textures", "parts", "particles")		# 表示用の名前とメモを持つ種類
-PRESET_KEYS = ("time", "light", "ambient", "sun", "fog", "sky", "tone", "texture")
 
 
 class Comparison:
@@ -56,6 +54,7 @@ class Session(QObject):
 	saved = Signal()				# 未保存の変更の有無が変わった
 	relabeled = Signal(str)			# 名前、メモ、プロパティのどれかを変えた対象
 	amended = Signal(str)			# 表示を描き直す必要のある、プロパティを変えた対象
+	aired = Signal()				# 環境の内容か並びを変えた
 	comparisonChanged = Signal()
 	busyChanged = Signal(str)		# 空文字は待機の終わり
 	failed = Signal(str)
@@ -407,7 +406,9 @@ class Session(QObject):
 
 	def _load_view(self):
 		try:
-			return preview.check_view(preview.current_view(self.store), "view.json")
+			value = preview.current_view(self.store)
+			# 試しに重ねる値は、コマンドだけで使う
+			return preview.check_view({k: v for k, v in value.items() if k not in formats.AIR}, "view.json")
 		except ToolError:
 			return preview.check_view({}, "既定値")
 
@@ -453,11 +454,6 @@ class Session(QObject):
 			at.pop(last, None)
 		else:
 			at[last] = value
-		# 始まりと終わりの順が逆にならないよう、もう片方を動かす
-		for low, high, gap in (("fog.start", "fog.end", 0.5), ("sky.darkStart", "sky.darkEnd", 0.5)):
-			if path in (low, high) and self.get(low) >= self.get(high):
-				other = high if path == low else low
-				self.set(other, max(value + gap if path == low else value - gap, 0.0))
 		self.changed(path)
 
 	def changed(self, path):
@@ -482,6 +478,7 @@ class Session(QObject):
 			return
 		self.end_comparison()
 		self.view.update(set=name, selected="", use={})
+		self.view.pop("environment", None)
 		self.reloaded.emit()
 		self.changed("")
 
@@ -497,23 +494,59 @@ class Session(QObject):
 	def target(self):
 		return parse_target(self.view["selected"]) if self.view["selected"] else None
 
-	def presets(self):
-		return changes.load_presets(self.store)
+	# ---- 環境 ----
 
-	def save_preset(self, name):
-		changes.save_presets(self.store, {**self.presets(), name: copy.deepcopy({k: self.view[k] for k in PRESET_KEYS})})
+	def airs(self):
+		"""開いているセットの環境の、書いてあるとおりの一覧。セットがないか、読めなければ、既定の 1 つ。"""
+		try:
+			return environments.listed(self.store.load(Target(self.view["set"])) if self.view["set"] else {})
+		except (ToolError, OSError):
+			return environments.listed({})
 
-	def delete_preset(self, name):
-		changes.save_presets(self.store, {k: v for k, v in self.presets().items() if k != name})
+	def air_index(self, items=None):
+		"""選んでいる環境の番号。"""
+		items = items or self.airs()
+		return items.index(environments.pick(items, self.view.get("environment")))
 
-	def apply_preset(self, name=None):
-		"""name を省略すると既定値に戻す。"""
-		base = preview.check_view({}, "既定値")
-		value = {k: v for k, v in self.presets()[name].items() if k in PRESET_KEYS} if name else {}
-		full = preview.check_view(preview.merge({k: base[k] for k in PRESET_KEYS}, value), name or "既定値")
-		for key in PRESET_KEYS:
-			self.view[key] = full[key]
-		self.changed("")
+	def dressed(self):
+		"""選んでいる環境を重ねた表示設定。"""
+		items = self.airs()
+		return preview.dressed(self.view, environments.full(items[self.air_index(items)]))
+
+	def choose_air(self, id):
+		self.set("environment", id)
+
+	def change_airs(self, action, choose=None):
+		"""環境の一覧を、未保存の変更として変える。action は、一覧をその場で変える関数。変えられたら True。
+
+		choose は、変えた後に選ぶ環境の番号を返す関数。省くと、同じ番号のままとする。
+		"""
+		if self.busy or not self.view["set"]:
+			return False
+		target = Target(self.view["set"])
+		try:
+			value = self.store.read(target)
+			items = environments.listed(value)
+			index = self.air_index(items)
+			action(items)
+			index = min(choose(items) if choose else index, len(items) - 1)
+			if items == environments.listed(value):
+				return True
+			new = {**value, "environments": items}
+			found = links.check(self.store, target, new) if not check(target, new) else []
+			if found:
+				raise ToolError("reference_invalid", found[0]["message"], str(target), found)
+		except (ToolError, OSError) as e:
+			self.failed.emit(getattr(e, "message", None) or str(e))
+			return False
+		if not self._edit(target, new, changes.ENVIRONMENT):
+			return False
+		self.end_comparison()
+		self.view["environment"] = items[index]["id"]
+		self.saver.start()
+		self.aired.emit()
+		self.saved.emit()
+		return True
 
 	# ---- 見たかどうか ----
 

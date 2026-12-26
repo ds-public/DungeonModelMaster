@@ -6,7 +6,7 @@ import uuid
 
 from ..errors import ToolError
 from ..texture import edits, images
-from . import formats, history, jsonio, links, store as stores
+from . import environments, formats, history, jsonio, links, store as stores
 from .places import STATE
 from .store import Target
 
@@ -40,6 +40,11 @@ def differences(old, new, path=()):
 		return out
 	if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
 		return [d for i, (a, b) in enumerate(zip(old, new)) for d in differences(a, b, (*path, str(i)))]
+	if isinstance(old, list) and isinstance(new, list) and all(isinstance(v, dict) and "id" in v for v in (*old, *new)):
+		# 識別名のあるものの一覧は、増えたものと減ったものだけを示す
+		a, b = ({v["id"]: v for v in items} for items in (old, new))
+		if len(a) == len(old) and len(b) == len(new) and [k for k in a if k in b] == [k for k in b if k in a]:
+			return differences(a, b, path)
 	# 1 と 1.0、true と 1 を取り違えないよう、書き出した形で比べる
 	return [] if jsonio.dumps(old) == jsonio.dumps(new) else [{"path": ".".join(path), "before": old, "after": new}]
 
@@ -146,6 +151,16 @@ class Editor:
 			if (key >= len(parent)) if isinstance(parent, list) else (key not in parent):
 				raise ToolError("path_missing", f"項目 {text} はありません", str(target))
 			del parent[key]
+		return self.replace(target, value)
+
+	def environments(self, target, action):
+		"""セットの環境の一覧を変える。action は、一覧をその場で変える関数。"""
+		if target.kind != "sets":
+			raise ToolError("target_invalid", "セットを指定してください", str(target))
+		value = copy.deepcopy(self.store.read(target))
+		items = environments.listed(value)
+		action(items)
+		value["environments"] = items
 		return self.replace(target, value)
 
 	def _locate(self, target, value, text, create=False):

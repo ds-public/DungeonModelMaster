@@ -17,7 +17,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QPushButton  # noqa: E402
 
 from dungeon_model_master import backup, changes, preview, work  # noqa: E402
-from dungeon_model_master.assets import jsonio  # noqa: E402
+from dungeon_model_master.assets import environments, formats, jsonio  # noqa: E402
 from dungeon_model_master.assets.store import parse_target  # noqa: E402
 from dungeon_model_master.errors import ToolError  # noqa: E402
 from dungeon_model_master.gui import panels, placement, window as windows  # noqa: E402
@@ -217,14 +217,19 @@ def test_time_and_distance(gui):
 	s = gui.session
 	assert gui.auto.isChecked() and not gui.distance.isEnabled() and gui.distance.value() == 27 and gui.meters.text() == "27 m"
 	# フォグと時間帯の値に付いていく
-	s.set("fog.end", 40)
-	assert gui.distance.value() == 40 and s.view.get("distance") is None
+	def change(values):
+		assert s.change_airs(lambda items: environments.put(items[0], values))
+	change({"fog.end": 40})
+	assert gui.distance.value() == 40 and not gui.clock.isEnabled()
+	change({"time": "clock"})
+	assert gui.clock.isEnabled() and s.view.get("distance") is None
 	gui.clock.setCurrentIndex(gui.clock.findData("night"))
 	gui.clock.activated.emit(gui.clock.currentIndex())
-	assert s.view["time"] == "night" and gui.lights.loaders["time"][0].currentData() == "night" and gui.distance.value() == 24
-	gui.lights.loaders["time"][0].setCurrentIndex(0)
-	assert gui.clock.currentData() == "custom" and gui.distance.value() == 40
-	s.set("fog.on", False)
+	assert s.view["time"] == "night" and gui.distance.value() == 24
+	# ゲームの時刻に従わない環境では、見る時間帯を選べない
+	change({"time": None})
+	assert not gui.clock.isEnabled() and gui.distance.value() == 40
+	change({"fog.on": False})
 	assert gui.meters.text() == "制限なし" and gui.distance.value() == 60
 	gui.auto.click()
 	assert gui.distance.isEnabled() and s.view["distance"] == 60
@@ -240,7 +245,7 @@ def test_time_and_distance(gui):
 
 def test_distance_hides_far_things(gui):
 	"""フォグがあれば表示距離で色が付ききり、なければ、その先を描かない。"""
-	view = preview.check_view({"distance": 12}, "")
+	view = preview.dressed(preview.check_view({"distance": 12}, ""), environments.default())
 	light = preview.lighting(view, *np.eye(3), np.zeros(3))[0]
 	assert light.fog[1] == 12 and abs(light.fog[0] - 5 * 12 / 27) < 1e-9
 	canvas = gui.dungeon
@@ -358,27 +363,23 @@ def test_animated_move(gui):
 def test_view_is_shared(gui, ready, store):
 	s = gui.session
 	s.choose_map("room")
-	s.set("fog.end", 19.0)
+	s.choose_air("altar")
 	s.select(f"{S}/parts/pillar")
 	gui.tabs.setCurrentIndex(0)
 	wait(lambda: not s.saver.isActive(), 3)
 	value = ready("view")[1]["data"]["view"]
-	assert (value["map"], value["fog"]["end"], value["selected"], value["display"], value["set"]) == ("room", 19.0, f"{S}/parts/pillar", "asset", S)
+	assert (value["map"], value["environment"], value["selected"], value["display"], value["set"]) == ("room", "altar", f"{S}/parts/pillar", "asset", S)
 	assert ready("render", "dungeon", "--view", "current", "--size", "96x64")[0] == 0
 	assert Session(store).view == s.view
 
 
 def test_settings(gui):
+	"""環境の値は、パーツセットの未保存の変更になる。始まりと終わりの順は、逆にならない。"""
 	s = gui.session
 	gui.lights.loaders["fog.start"][0].setValue(40)
-	assert s.view["fog"]["start"] == 40 and s.view["fog"]["end"] == 40.5 and gui.lights.loaders["fog.end"][0].value() == 40.5
-	s.save_preset("夜")
-	s.apply_preset()
-	assert s.view["fog"] == {"on": True, "color": "#000000", "start": 5, "end": 27, "reach": 1}
-	s.apply_preset("夜")
-	assert s.view["fog"]["start"] == 40
-	s.delete_preset("夜")
-	assert s.presets() == {}
+	gui.lights.commit()
+	assert s.airs()[0]["fog"]["start"] == 40 and s.dressed()["fog"]["end"] == 40.5 and gui.lights.loaders["fog.end"][0].value() == 40.5 and s.dirty
+	assert not set(s.view) & set(formats.AIR)
 	preview.check_view({k: v for k, v in s.view.items()}, "x")
 
 

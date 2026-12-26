@@ -51,10 +51,41 @@ output/{セット名}/
 ```
 
 - `id` はフォルダの名前と同じとし、作成後は変えられない。`name`（64 文字まで）は一覧に出す名前、`memo`（1000 文字まで）は説明とする。どちらも省ける。
+- `environments` は、環境の一覧とする（次の節）。
 - `assets` には、セットが参照しているものを書く。フォルダにあっても、ここにないものは、一覧、検査、書き出しの対象にしない。コマンドと画面が書き換えるため、AI が直接書くことはない。
 - 様式（`styles`）は、使うテクスチャに付いてくるため、`assets` に書かず、フォルダにあるすべてを対象とする。
 - 参照しているものが使うものは、必ず `assets` にも含める。除外されたものを使っていれば、`validate` が `reference_unlisted` で知らせる。
 - 2026-12-26 より前の形式（識別名を `name`、説明を `description` に書き、`assets` がない）も読める。`assets` がなければ、フォルダにあるすべてを参照しているものとみなす。次に変更したときに、今の形式で書く。
+
+### 環境（`environments`）
+
+光、フォグ、空、色味、画面の演出を「環境」とし、`{セット名}.set.json` に 1～16 件を並べる（要件 G11）。プレビューで使い、DungeonFloorMaster では、マップの場所ごとにここから選ぶ。書かなければ、既定の値の「基本」（`base`）1 つがあるものとする。
+
+```json
+{
+	"type": "dungeonSet",
+	"formatVersion": 1,
+	"id": "ice_cave",
+	"environments": [
+		{ "id": "ruins", "name": "石の遺跡", "fog": { "end": 24 } },
+		{
+			"id": "garden", "name": "庭", "memo": "天井のない中庭", "time": "clock",
+			"sky": { "kind": "backdrop", "layers": [ { "texture": "treeline_far", "top": 10 } ] },
+			"times": { "night": { "fog": { "color": "#102040" } } },
+			"screen": { "texture": [ "leaf_green" ], "motion": "leaf" }
+		}
+	]
+}
+```
+
+- 先頭のものを、何も選ばないときに使う。どの環境も、それだけで決まり、ほかの環境の値を引き継がない。省いた項目は既定値になる。項目、範囲、既定値は `dmm capabilities sets` で調べる。
+- `id` は、セットの中で重ねられない。マップが参照するため、変えるか消すと、作成済みのマップでは見つからなくなる。`name`（64 文字まで）は一覧に出す名前、`memo`（1000 文字まで）は説明とする。
+- 組は `light`、`ambient`、`sun`、`fog`、`sky`、`tone` とする。
+- `time` は、`custom`（時刻によらない。既定）、`clock`（ゲームの時刻に従う）、`morning`、`day`、`evening`、`night`（その時間帯に固定）のどれかとする。`custom` 以外では、環境の値、`dungeon_kit` の `daytime.PRESETS` の値、`times` のその時間帯の値の順に重ねる。
+- `times` には、時間帯、組、項目の順に、変えたいものだけを書く。`screen` は時間帯では変えられない。
+- `screen` は、画面の最も手前に降らせる葉、雪、胞子などとする。`texture`（1～8 個）と `motion`（`leaf`、`snow`、`spore`）は省けない。ほかは、`motion` に合う値で補う。項目ごとなければ、何も降らせない。
+- `sky.layers` と `screen.texture` には、同じセットのテクスチャの名前を書く。`backdrops`、`overlays` になくても書き出す。
+- 値の意味（見える距離の倍率、背景の絵の高さなど）は、DungeonFloorMaster の仕様書 03 の 3.5 節と 04 の第 12 章に示す。
 
 ### 管理ファイル
 
@@ -380,9 +411,9 @@ output/{セット名}/
 - `bounds` は、組み立て時の姿勢と、ループするアニメーションで動く範囲を含む。扉の開閉のように、ループしない動きは含めない。扉の大きさの確認に使えるようにするため。
 - アニメーションで切り替えるだけの材質も、`materials` に含める。
 
-一覧の先頭には、`set`（セットの `id`）と、空でなければ `name`、`memo` を書く。
+一覧の先頭には、`set`（セットの `id`）と、空でなければ `name`、`memo` を書く。`environments` には、環境の一覧を、省いた項目も既定値で補って書く。DungeonFloorMaster は、これを読む。
 
-パーティクルは、`parts` とは別の `particles` に並べる。各項目は、`id`、`name`、`memo`、`description`、`file`（既定値を補った定義の JSON）、`bounds`、`materials`、`behaviors`（挙動の `name` と `lights`）を持つ。`bounds` は、粒子が取り得る範囲をすべて囲む。Unity 用のツールが対応するまで、`export --to` では渡さない。`backdrops`（背景に使える材質の名前。なければ省く）も同じとする。
+パーティクルは、`parts` とは別の `particles` に並べる。各項目は、`id`、`name`、`memo`、`description`、`file`（既定値を補った定義の JSON）、`bounds`、`materials`、`behaviors`（挙動の `name` と `lights`）を持つ。`bounds` は、粒子が取り得る範囲をすべて囲む。Unity 用のツールが対応するまで、`export --to` では渡さない。`backdrops`（背景に使える材質の名前。なければ省く）、`overlays`、`environments` も同じとする。
 
 `assembly` を持つパーツは、`mesh` の代わりに `assembly` と `animations` を持つ。`animations` の各項目は次のとおりとする。
 
@@ -425,8 +456,7 @@ output/{セット名}/
 | ファイル | 内容 |
 | --- | --- |
 | `work.json` | AI の作業状態（[GUI 仕様](05-GUI.md)） |
-| `view.json` | 人間が選択中のパーツ、視点、割り当て、光源、フォグ |
-| `presets.json` | 名前を付けて保存した表示設定。名前にはファイル名に使えない文字も使えるよう、1 つのファイルにまとめる |
+| `view.json` | 人間が選択中のパーツ、視点、割り当て、環境、見る時間帯。光やフォグなどの値は、環境が持つため書かない（以前の版が書いたものは使わない） |
 | `backup.json` | 保存していない変更のバックアップ。1 つだけを上書きする |
 | `window.json` | ウィンドウの位置、大きさ、最大化 |
 | `seen.json` | 人間が最後に見た内容。一覧の「更新」の印に使う |

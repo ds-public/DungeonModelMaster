@@ -8,7 +8,7 @@ from dungeon_kit import animation as motion
 from dungeon_kit.dungeon import arrange, viewpoint
 
 from .. import preview
-from ..assets import jsonio
+from ..assets import environments, jsonio
 from ..assets.store import Target
 from ..errors import ToolError
 from ..shape import parts
@@ -71,7 +71,7 @@ def poses(part, animation):
 
 
 def _layout(store, set_name, name, doors):
-	view = preview.check_view({"set": set_name, "map": name}, "照合")
+	view = preview.dressed(preview.check_view({"set": set_name, "map": name}, "照合"), environments.default())
 	place, layout = preview.MAPS[name], view["layout"]
 	scene = preview.Scene(store, set_name, None)
 	cell, use = scene.assignment(view)

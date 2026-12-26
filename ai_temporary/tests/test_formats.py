@@ -132,14 +132,14 @@ def test_document_examples_are_valid():
 				assert problems(model.decode(block)) == []
 				checked.append(value["type"])
 				continue
-			forms = {"dungeonStyle": formats.STYLE, "dungeonTexture": formats.TEXTURE, "dungeonPart": formats.PART, "dungeonAnimation": formats.ANIMATION, "dungeonTextureEdits": formats.EDITS}
+			forms = {"dungeonSet": formats.SET, "dungeonStyle": formats.STYLE, "dungeonTexture": formats.TEXTURE, "dungeonPart": formats.PART, "dungeonAnimation": formats.ANIMATION, "dungeonTextureEdits": formats.EDITS}
 			form = forms.get(value.get("type")) or (formats.SHAPE if "generator" in value else None)
 			if form:
 				issues = []
 				form.check(value, (), issues)
 				assert issues == [], (path.name, issues)
 				checked.append(value.get("type", "shape"))
-	assert len(checked) == 7
+	assert len(checked) == 9
 
 
 @pytest.mark.parametrize("data, reason", [

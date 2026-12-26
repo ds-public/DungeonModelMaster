@@ -6,7 +6,7 @@ import math
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
-	QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+	QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
 	QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -26,7 +26,7 @@ GROUPS = {
 	"すべて": formats.PART_KINDS, "壁": ("wall", "doorWall", "door", "openingArch"), "床": ("floor", "floorSide", "decal"), "天井": ("ceiling",), "柱": ("pillar",),
 	"階段": ("stairsUp", "stairsDown"), "置物": ("object",),
 }
-TIMES = {"custom": "カスタム", "morning": "朝", "day": "昼", "evening": "夕", "night": "夜"}
+TIMES = {"morning": "朝", "day": "昼", "evening": "夕", "night": "夜"}
 LABELS = Qt.ItemDataRole.UserRole + 4		# 一覧の項目に持たせる、[表示用の名前, メモ]
 UNSEEN = Qt.ItemDataRole.UserRole + 5		# 一覧の項目に「更新」の印が付いているか
 SLOT_OF = {"wall": "walls", "doorWall": "doorWall", "door": "door", "pillar": "pillar", "openingArch": "openingArch", "floor": "floor", "ceiling": "ceiling", "object": "objects", "stairsUp": "stairsUp", "stairsDown": "stairsDown", "decal": "decal"}
@@ -343,7 +343,7 @@ class ColorButton(QPushButton):
 
 
 class Form(QWidget):
-	"""表示設定の項目と結び付いた入力欄。"""
+	"""表示設定の項目と結び付いた入力欄。派生側で value と put を替えると、ほかの設定にも使える。"""
 
 	def __init__(self, session):
 		super().__init__()
@@ -360,8 +360,17 @@ class Form(QWidget):
 		self.box.addWidget(group)
 		return group
 
-	def _add(self, path, label, widget, load):
+	def value(self, path):
+		return self.session.get(path)
+
+	def put(self, path, value):
+		self.session.set(path, value)
+
+	def _row(self, path, label, widget):
 		self.rows.addRow(label, widget)
+
+	def _add(self, path, label, widget, load):
+		self._row(path, label, widget)
 		self.loaders[path] = (widget, load)
 		self._load(path)
 		tips.put(widget, tips.VALUES[path])
@@ -369,7 +378,7 @@ class Form(QWidget):
 
 	def _load(self, path):
 		widget, load = self.loaders[path]
-		value = self.session.get(path)
+		value = self.value(path)
 		if value is not None:
 			widget.blockSignals(True)
 			load(value)
@@ -382,29 +391,29 @@ class Form(QWidget):
 
 	def check(self, path, label):
 		w = QCheckBox()
-		w.toggled.connect(lambda v: self.session.set(path, v))
+		w.toggled.connect(lambda v: self.put(path, v))
 		return self._add(path, label, w, w.setChecked)
 
 	def number(self, path, label, low, high, step=0.1, digits=2, unit=""):
 		w = QDoubleSpinBox(minimum=low, maximum=high, singleStep=step, decimals=digits, suffix=unit, keyboardTracking=False)
-		w.valueChanged.connect(lambda v: self.session.set(path, round(v, digits)))
+		w.valueChanged.connect(lambda v: self.put(path, round(v, digits)))
 		return self._add(path, label, w, w.setValue)
 
 	def integer(self, path, label, low, high):
 		w = QSpinBox(minimum=low, maximum=high, keyboardTracking=False)
-		w.valueChanged.connect(lambda v: self.session.set(path, v))
+		w.valueChanged.connect(lambda v: self.put(path, v))
 		return self._add(path, label, w, w.setValue)
 
 	def choice(self, path, label, options):
 		w = QComboBox()
 		for key, text in options.items():
 			w.addItem(text, key)
-		w.currentIndexChanged.connect(lambda _: self.session.set(path, w.currentData()))
+		w.currentIndexChanged.connect(lambda _: self.put(path, w.currentData()))
 		return self._add(path, label, w, lambda v: w.setCurrentIndex(w.findData(v)))
 
 	def color(self, path, label):
 		w = ColorButton()
-		w.changed.connect(lambda v: self.session.set(path, v))
+		w.changed.connect(lambda v: self.put(path, v))
 		return self._add(path, label, w, w.set)
 
 	def offset(self, path, labels):
@@ -412,8 +421,8 @@ class Form(QWidget):
 		boxes = []
 		for i, label in enumerate(labels):
 			w = QDoubleSpinBox(minimum=-5, maximum=5, singleStep=0.1, decimals=2, suffix=" m", keyboardTracking=False)
-			w.valueChanged.connect(lambda v, i=i: self.session.set(path, [round(v, 2) if k == i else old for k, old in enumerate(self.session.get(path))]))
-			self.rows.addRow(label, w)
+			w.valueChanged.connect(lambda v, i=i: self.put(path, [round(v, 2) if k == i else old for k, old in enumerate(self.value(path))]))
+			self._row(path, label, w)
 			tips.put(w, tips.VALUES[path][i])
 			boxes.append(w)
 
@@ -430,91 +439,6 @@ def scroll(widget):
 	area = QScrollArea(widgetResizable=True, horizontalScrollBarPolicy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 	area.setWidget(widget)
 	return area
-
-
-class LightPanel(Form):
-	def __init__(self, session):
-		super().__init__(session)
-		self.section("時間帯")
-		self.choice("time", "時間帯", {**TIMES, "custom": "カスタム（下の設定のまま）"})
-		self.section("光源")
-		self.check("light.on", "点灯")
-		self.choice("light.kind", "種類", {"point": "ポイント", "spot": "スポット"})
-		self.color("light.color", "色")
-		self.number("light.power", "明るさ", 0, 20)
-		self.number("light.range", "届く距離", 0.5, 50, 0.5, 1, " m")
-		self.number("light.angle", "スポットの角度", 5, 80, 1, 0, " 度")
-		self.offset("light.offset", ("右へ", "上へ", "前へ"))
-		self.section("環境光")
-		self.color("ambient.color", "色")
-		self.number("ambient.power", "明るさ", 0, 5, 0.02)
-		self.section("太陽と月（天井のない場所）")
-		self.check("sun.on", "使う")
-		self.color("sun.color", "色")
-		self.number("sun.power", "明るさ", 0, 20, 0.05)
-		self.number("sun.yaw", "方角（北が 0、右回り）", -360, 360, 5, 0, " 度")
-		self.number("sun.pitch", "高さ", 0, 90, 5, 0, " 度")
-		self.section("フォグ")
-		self.check("fog.on", "使う")
-		self.color("fog.color", "色")
-		self.number("fog.start", "始まる距離", 0, 200, 0.5, 1, " m")
-		self.number("fog.end", "消える距離", 0.5, 500, 0.5, 1, " m")
-		self.number("fog.reach", "見える距離の倍率", 0.1, 3, 0.05)
-		self.section("天井のないマップの上側")
-		self.choice("sky.kind", "見え方", {"dark": "闇に溶ける", "sky": "空を描く", "backdrop": "空と背景の絵"})
-		self.number("sky.darkStart", "溶け始める高さ", 0, 50, 0.5, 1, " m")
-		self.number("sky.darkEnd", "溶けきる高さ", 0.5, 100, 0.5, 1, " m")
-		self.color("sky.top", "空の上の色")
-		self.color("sky.horizon", "地平の色")
-		self.number("sky.mist", "霞の濃さ", 0, 1, 0.05)
-		self.color("sky.tint", "背景の絵に掛ける色")
-		self.section("画面全体の色味")
-		self.number("tone.saturation", "鮮やかさ", 0, 3, 0.05)
-		self.number("tone.brightness", "明るさ", 0, 3, 0.05)
-		self.number("tone.contrast", "明暗の差", 0, 3, 0.05)
-		self.color("tone.tint", "掛ける色")
-		self.section("テクスチャの表示")
-		self.check("texture.sharp", "くっきり")
-		self.check("texture.normal", "法線マップを使う")
-		self.section("設定の保存")
-		self.presets = QComboBox()
-		self.rows.addRow("保存した設定", self.presets)
-		line = QHBoxLayout()
-		for text, run in (("呼び出す", self._apply), ("保存", self._save), ("削除", self._delete)):
-			line.addWidget(QPushButton(text, clicked=lambda _=False, run=run: run()))
-		self.rows.addRow(line)
-		self.rows.addRow(QPushButton("既定値に戻す", clicked=lambda: session.apply_preset()))
-		self.box.addStretch()
-		tips.describe(self, tips.PRESETS, fields={"presets": tips.PRESET})
-		self._list()
-
-	def _list(self):
-		self.presets.clear()
-		self.presets.addItems(sorted(self.session.presets()))
-
-	def _guard(self, action):
-		try:
-			action()
-		except ToolError as e:
-			self.session.failed.emit(e.message)
-		self._list()
-
-	def _apply(self):
-		name = self.presets.currentText()
-		if name:
-			self._guard(lambda: self.session.apply_preset(name))
-			self.presets.setCurrentText(name)
-
-	def _save(self):
-		name, good = QInputDialog.getText(self, "設定の保存", "名前", text=self.presets.currentText())
-		if good and name.strip():
-			self._guard(lambda: self.session.save_preset(name.strip()))
-			self.presets.setCurrentText(name.strip())
-
-	def _delete(self):
-		name = self.presets.currentText()
-		if name and QMessageBox.question(self, "設定の削除", f"「{name}」を削除しますか？") == QMessageBox.StandardButton.Yes:
-			self._guard(lambda: self.session.delete_preset(name))
 
 
 class MapPanel(Form):
