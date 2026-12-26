@@ -275,12 +275,3 @@ def test_diff_other_kinds(ready):
 	ready("set", f"{S}/animations/door_open", "duration=9")
 	assert "file" not in ready("diff", f"{S}/animations/door_open")[1]["data"]
 	assert ready("diff", f"{S}/styles/iron_none")[1]["errors"][0]["code"] == "no_history"
-
-
-def test_stop_hook_is_valid():
-	from conftest import PROJECT
-	path = PROJECT / ".claude" / "settings.json"
-	if not path.exists():
-		pytest.skip("Claude Code の設定は Git で管理しないため、この環境にはない")
-	hooks = json.loads(path.read_text(encoding="utf-8"))["hooks"]
-	assert "work end" in hooks["Stop"][0]["hooks"][0]["command"]

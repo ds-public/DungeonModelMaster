@@ -39,10 +39,11 @@ DungeonFloorMaster と揃える（確定）。
 | `Manual/` | 利用者向けの説明書 |
 | `ReleaseNote/` | 利用者向けの更新履歴 |
 | `packages/` | DungeonFloorMaster と共有するパッケージ |
+| `tools/` | AI の応答の終了時に、画面の操作を戻す処理。AI のアプリのフックから呼び出す |
 | `unity/` | `dmm unity` が利用先に置く、Unity 用のツールとシェーダーの原本。ソフトウェアの一部とする |
 | `Samples/DungeonModel/` | 見本のプロジェクト。作成したセット（`assets/`）と、書き出し先（`output/`、Git で管理しない） |
 
-`.claude/` は PC ごとに用意し、Git で管理しない。
+AI の応答の終了時に画面の操作を戻す設定（`.claude/settings.json` と `.codex/hooks.json`）は、Git で管理する。利用者ごとの設定（`.claude/settings.local.json`）は管理しない。
 
 ## 情報の保存先
 

@@ -11,6 +11,7 @@ import uuid
 from ..assets import jsonio, lock
 from ..assets.places import STATE
 from ..errors import ToolError
+from . import working
 
 STATES = ("idle", "requested", "active", "refused", "released")
 WAIT = 90		# 画面の答えを待つ時間（秒）
@@ -36,6 +37,10 @@ def read(store):
 
 def _write(store, value):
 	jsonio.commit({path(store): jsonio.dumps(value).encode("utf-8")})
+	if value["state"] == "active":
+		working.mark(store.root)
+	elif value["state"] == "idle":
+		working.unmark(store.root)
 	return value
 
 
