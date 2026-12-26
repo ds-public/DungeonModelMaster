@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QAbstractButton, QApplication, QCheckBox, QComboBo
 
 from .. import preview
 from ..assets import about, gathering
-from ..assets.store import Target
+from ..assets.store import Target, parse_target
 from ..errors import ToolError
 from ..shape.parts import lively
 from . import placement, sets, start, theme, tips
@@ -24,6 +24,7 @@ from .qt_dialogs import FileDialog
 from .session import BACKUPS
 from .stage import Flow, Stage
 from .tips import Tips
+from .trial import TrialBox, reflected
 
 STALE = 600
 BLOCKED = {
@@ -363,6 +364,13 @@ class MainWindow(QMainWindow):
 		self.assets = AssetList(session, self.renderer, self.lights)
 		self.controls = ControlDialog(self)
 		self.assets.use.connect(self._use)
+		self.assets.try_out.connect(self._try_out)
+		self.trial = TrialBox(session, self.maps)
+		self.maps.box.insertWidget(0, self.trial)
+		self.trial.place.connect(self._place)
+		self.trial.reflect.connect(self._reflect)
+		self.dungeon.noted.connect(self.trial.tell)
+		session.replaced.connect(self._replace)
 		for signal, run, title in ((self.assets.add, self._add_parts, "パーツを追加"), (self.assets.exclude, session.exclude, "パーツセットから除外"),
 				(self.assets.add_set, self._add_set, "パーツセットを追加"), (self.assets.edit_set, self._edit_set, "パーツセットの名前と説明を変更"), (self.assets.delete_set, self._delete_set, "パーツセットを削除")):
 			signal.connect(lambda *given, run=run, title=title: self._try(title, run, *given))
@@ -640,6 +648,44 @@ class MainWindow(QMainWindow):
 		self.maps.assign(text)
 		self.tabs.setCurrentIndex(1)
 
+	def _try_out(self, text):
+		"""一覧の「試しに置く」。"""
+		target = parse_target(text)
+		self.properties.commit()
+		self.tabs.setCurrentIndex(1)
+		self._place(f"{target.kind}/{target.name}", None)
+
+	def _place(self, target, on):
+		"""試しに置く。置けなければ、理由を示して、置いてあるものをそのままにする。"""
+		try:
+			self.dungeon.try_out(target, on)
+		except (ToolError, OSError) as e:
+			self.session.failed.emit(getattr(e, "message", None) or str(e))
+			self.trial.load()
+
+	def _replace(self, on=None):
+		"""置き方かフロアのタイプが変わったので、見える所に置き直す。"""
+		trial = self.session.view.get("trial")
+		if trial:
+			try:
+				self.dungeon.try_out(trial["target"], on)
+			except (ToolError, OSError) as e:
+				self.session.set("trial", None)
+				self.session.failed.emit(f"試し置きを片付けました: {getattr(e, 'message', None) or e}")
+
+	def _reflect(self):
+		"""試し置きの付ける相手、高さ、壁との間を、パーツの置き方にする。"""
+		self.properties.commit()
+		trial = self.session.view["trial"]
+		target = parse_target(f"{self.session.view['set']}/{trial['target']}")
+		value = self.session.store.read(target)
+		value["placement"], rest = reflected(value, trial)
+		if self.session.amend(target, value):
+			self.session.set("trial.offset", rest)
+			self.trial.load()
+			self.properties.load()
+			self.session.notice.emit(f"{value.get('name') or target.name} の「置き方」に反映しました。まだ保存していません")
+
 	def _try(self, title, run, *given):
 		"""パーツセットの操作を行う。できなければ、理由を画面の中央に示す。"""
 		self.properties.commit()
@@ -694,6 +740,8 @@ class MainWindow(QMainWindow):
 			if path in ("", "map"):
 				self.dungeon.stop()
 			self.dungeon.redraw()
+		if path == "map" and self.session.view.get("trial"):
+			self._replace(self.session.view["trial"]["on"])
 
 	def _comparison(self):
 		value = self.session.comparison

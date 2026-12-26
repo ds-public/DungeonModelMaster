@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from dungeon_kit import catalog, particle
 
 from ..errors import ToolError
-from . import environments, fields, formats, jsonio
+from . import environments, fields, formats, jsonio, placing
 from .places import SET, STATE, set_file
 
 
@@ -224,6 +224,7 @@ def slots(part):
 
 
 def _check_part(value, issues):
+	placing.check(value, issues)
 	if ("shape" in value) == ("assembly" in value):
 		fields.problem(issues, "shape", (), "shape と assembly のどちらか 1 つを指定してください")
 		return
@@ -275,6 +276,7 @@ def _unique(items, path, issues, key="name"):
 
 
 def _check_particle(value, issues):
+	placing.check(value, issues)
 	full = formats.PARTICLE.fill(value)
 	_unique(full["behaviors"], ("behaviors",), issues)
 	for i, behavior in enumerate(full["behaviors"]):

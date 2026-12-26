@@ -405,8 +405,18 @@ LIGHTS = Sequence(Record({
 	"flicker": Record({"amount": number(0.25, 0, 1, "強さが変わる幅の割合"), "speed": number(6, 0.1, 60, "1 秒に変わる回数")}, OMIT, "揺らぎ"),
 }), 0, 8, [], "点光源")
 
+# 組み合わせの決まりは placing.py で調べる
+PLACEMENT = Record({
+	"on": Choice(["floor", "wall", "ceiling", "prop"], doc="付ける相手。床、壁、天井、ほかの置物"),
+	"align": Choice(["center", "wall", "corner", "pillar"], OMIT, "床と天井での寄せ方。中央、壁際、部屋の隅、柱の位置（マスの角）。省略時は center"),
+	"height": number(OMIT, 0, 20, "壁で、床から原点までの高さ（m）。省略時は 1.6"),
+	"gap": number(OMIT, 0, 2, "壁の表面との間（m）。on が wall のときと、align が wall か corner のときに指定できる。省略時は 0"),
+	"parent": Record({"part": Name(ref="parts", part_kind="object"), "mount": Name(doc="親の mounts の id")}, OMIT, "on が prop のときに必須。標準の親と、取り付け位置"),
+}, OMIT, "どこへどう置くものか。object、decal、パーティクルに指定できる。省略時は、object は床の壁際、decal は壁、パーティクルは床の中央とみなす")
+
 PART = asset("dungeonPart", {
 	"kind": Choice(PART_KINDS),
+	"placement": PLACEMENT,
 	"shape": SHAPE,
 	"materials": Mapping(Name(ref="textures"), {}, "材質の枠からテクスチャへの対応"),
 	"assembly": Sequence(Record({
@@ -502,6 +512,7 @@ EMITTER = Record({
 	"glow": number(0, 0, 20, "光る明るさ。0 なら、環境光と点光源を受ける"),
 })
 PARTICLE = asset("dungeonParticle", {
+	"placement": PLACEMENT,
 	"behaviors": Sequence(Record({
 		"name": Name(doc="利用先で選ぶときの名前。例: burn"),
 		"seed": integer(1, 0, 2 ** 31 - 1, "乱数の種"),

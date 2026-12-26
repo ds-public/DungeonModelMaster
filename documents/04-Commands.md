@@ -34,12 +34,12 @@ AI はこのコマンドだけで、作成、確認、修正、書き出しを�
 | `current` | 人間が画面で開いているプロジェクトと、選んでいるパーツセット、選択中の対象。複数の画面を開いていれば、新しく開いた順に並べる。`--root` は要らない |
 | `list [セット]` | アセットの一覧。セットから除外されていて、ファイルだけがあるものは「除外中」と示す |
 | `show <対象>` | 内容と、既定値を補った値、寸法、三角形の数 |
-| `validate [対象]` | 形式、参照、寸法、UV、継ぎ目の検査 |
+| `validate [対象]` | 形式、参照、寸法、UV、継ぎ目の検査。置き方の気になる点は警告にする |
 | `view` | 人間が今見ているパーツ、視点、表示設定 |
 | `render texture <対象>` | 色、法線、高さ、点光源を当てた画像（`--layer color\|normal\|height\|lit\|all`）。`--tile 2x2` で継ぎ目を、`--variant base --variant b` で絵柄違いを並べて確認できる |
 | `render part <対象>` | パーツ単体の画像。`--angles 4` で複数方向を 1 枚に並べる（片面だけの壁は、表側を左右に振って見る）。`--yaw`、`--pitch` で向きを、`--sharp` で画素のくっきり表示を指定する。`--animation cycle --time 0.5` で、アニメーションの途中の姿勢を見る。`--animation` を省くとパーツの既定の動きになり、流れる絵も `--time` に従う |
 | `render particle <対象>` | パーティクルの画像。`--time` で時刻、`--frames 8 --step 0.1` で時刻を変えて並べる枚数と間隔、`--behavior` で挙動、`--background dark\|gray\|light` で背景を指定する。`--with torch:fire` で、パーツの取り付け位置に付けて描く |
-| `render dungeon` | 迷宮の画像。`--view current` で人間と同じ視点、`--map`、`--cell`、`--yaw`、`--pitch` で任意の視点。`--map all` で全マップを並べ、`--set-view environment=garden` でセットの環境を選び、`--set-view time=night` で見る時間帯を決める。`--set-view fog.end=20` のように、保存せずに値を試すこともできる。`--time` で、灯りや草など、続けて動くものの時刻（秒）を指定する |
+| `render dungeon` | 迷宮の画像。`--view current` で人間と同じ視点、`--map`、`--cell`、`--yaw`、`--pitch` で任意の視点。`--map all` で全マップを並べ、`--set-view environment=garden` でセットの環境を選び、`--set-view time=night` で見る時間帯を決める。`--set-view fog.end=20` のように、保存せずに値を試すこともできる。`--time` で、灯りや草など、続けて動くものの時刻（秒）を指定する。`--place parts/torch` で、置物、デカール、パーティクルを 1 つ、見える所に試しに置く（[11](11-Placement.md)）。視点を動かしたか、埋まりや浮きがないかは、結果の `trials` と警告に出る |
 | `texture read <対象> --rect x,y,w,h` | 画素値と、座標の目盛りを付けた拡大画像（`--zoom 8`、`--layer color\|height`、`--variant`）。画素値は 4096 画素まで |
 | `environment list <セット>` | 環境（光、フォグ、空、色味、画面の演出）の一覧。省いた項目は既定値で補う |
 | `history [対象]` | 変更の履歴。新しい順に 20 件。`--limit` で件数を変える |
@@ -117,6 +117,8 @@ dmm set stone_ruins/parts/wall_brick "name=苔むしたレンガ壁" "memo=通�
 dmm set stone_ruins/parts/barrel "mounts.0.name=ふたの上" "mounts.0.memo=小物を置ける"
 dmm set forest/textures/leaf_green "name=緑の葉" "memo=木から散る葉"
 dmm render part stone_ruins/parts/wall_brick --angles 4
+dmm set stone_ruins/parts/torch placement.on=wall placement.height=2.4
+dmm render dungeon stone_ruins --place parts/torch
 dmm render dungeon --map corridor
 dmm validate stone_ruins
 dmm work end

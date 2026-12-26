@@ -12,10 +12,11 @@ from dungeon_kit import animation as motion
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
-from ..assets import formats
+from ..assets import formats, placing
 from ..assets.store import Target
 from ..errors import ToolError
 from ..shape import effects, parts
+from ..trial import ON
 from . import tips
 from .panels import KIND_NAMES, ColorButton, LabelBar
 
@@ -25,6 +26,7 @@ PART_NAMES = {
 }
 AXES = ("X（右）", "Y（上）", "Z（奥行き）")
 TRACKS = {"position": "位置", "rotation": "向き", "visible": "表示", "material": "テクスチャ", "color": "光の色", "power": "光の強さ"}
+ALIGNS = {"center": "中央", "wall": "壁際", "corner": "部屋の隅", "pillar": "柱の位置"}
 MOUNT_LIMIT = formats.PART.fields["mounts"].high
 
 
@@ -306,8 +308,65 @@ class PropertyPanel(QScrollArea):
 				def run(v, slot=slot, i=i):
 					self._change(lambda whole: whole["flow"][slot].__setitem__(i, v))
 				self._number(f"流れる速さ {slot}（{axis}）", speed[i], -20, 20, tips.PROPERTIES["flow"], run, 0.1, 2, " m/秒")
+		if value["kind"] in placing.KINDS:
+			self._placement(value)
 		self._mounts(value["mounts"])
 		self._lights(value["lights"], lambda whole: whole["lights"])
+
+	def _choice(self, label, items, chosen, tip, run):
+		"""items は、値 → 表示する文字。"""
+		w = QComboBox(sizeAdjustPolicy=QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon, minimumContentsLength=8)
+		for key, text in items.items():
+			w.addItem(text, key)
+		w.setCurrentIndex(max(0, w.findData(chosen)))
+		w.activated.connect(lambda _: run(w.currentData()) if w.currentData() != chosen else None)
+		return self._field(label, w, tip)
+
+	def _parents(self):
+		"""取り付け位置を持つ、ほかの置物。(名前, 取り付け位置) → 表示する文字。"""
+		store, target, out = self.session.store, self.target, {}
+		for name in store.names(target.set, "parts"):
+			try:
+				value = store.load(Target(target.set, "parts", name))
+			except ToolError:
+				continue
+			if value["kind"] == "object" and (target.kind, target.name) != ("parts", name):
+				out.update({f"{name}/{m['id']}": f"{value.get('name') or name}: {m.get('name') or m['id']}" for m in value.get("mounts", [])})
+		return out
+
+	def _placement(self, value):
+		"""どこへどう置くものか。付ける相手に関係する欄だけを出す。"""
+		self._section("置き方")
+		own, parents = value.get("placement"), self._parents()
+		rule = placing.rule(value)
+
+		def write(change):
+			# 使わない項目を除き、付ける相手に合わせて整える
+			self._change(lambda whole: whole.update(placement=placing.short(placing.rule({**whole, "placement": {**rule, **change}}))), again=True)
+
+		def turn(on):
+			if on is None:
+				self._change(lambda whole: whole.pop("placement", None), again=True)
+			elif on == "prop":
+				part, mount = next(iter(parents)).split("/")
+				write({"on": on, "parent": {"part": part, "mount": mount}})
+			else:
+				write({"on": on, "align": placing.rule(value, on).get("align", "center")})
+		usual = ON[rule["on"]] + (f"の{ALIGNS[rule['align']]}" if "align" in rule else "")
+		choices = {None: f"未設定（{usual}とみなす）" if own is None else "未設定", **{k: t for k, t in ON.items() if k != "prop" or parents or own and own["on"] == "prop"}}
+		self._choice("付ける相手", choices, own and own["on"], tips.PLACEMENT["on"], turn)
+		if own is None:
+			return
+		if "align" in rule:
+			self._choice("寄せ方", ALIGNS, rule["align"], tips.PLACEMENT["align"], lambda v: write({"align": v}))
+		if "height" in rule:
+			self._number("高さ", rule["height"], 0, 20, tips.PLACEMENT["height"], lambda v: write({"height": v}), 0.1, 3, " m")
+		if "gap" in rule:
+			self._number("壁との間", rule["gap"], 0, 2, tips.PLACEMENT["gap"], lambda v: write({"gap": v}), 0.01, 3, " m")
+		if "parent" in rule:
+			now = "{part}/{mount}".format(**rule["parent"])
+			self._choice("付ける置物", {**({} if now in parents else {now: f"{now}（ありません）"}), **parents}, now, tips.PLACEMENT["parent"],
+				lambda v: write({"parent": dict(zip(("part", "mount"), v.split("/")))}))
 
 	def _mounts(self, mounts):
 		for i, mount in enumerate(mounts):
@@ -387,6 +446,7 @@ class PropertyPanel(QScrollArea):
 		box.setEnabled(value["loop"])
 
 	def _particle(self, value):
+		self._placement(value)
 		self._section("粒子（変更できません）")
 		self._fact("テクスチャ", _names(effects.textures(value)))
 		for behavior in value["behaviors"]:

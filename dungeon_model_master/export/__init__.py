@@ -124,8 +124,8 @@ def _particles(store, set_name, names):
 def _particle(store, set_name, name, value, out):
 	"""定義のファイルを加え、一覧の項目を返す。"""
 	path = f"Models/{PARTICLE_FOLDER}/{name}.particle.json"
-	# 名前と説明は一覧にだけ書き、変えても定義のファイルが変わらないようにする
-	out[path] = jsonio.dumps({k: v for k, v in value.items() if k not in formats.LABELS}).encode("utf-8")
+	# 名前と説明は一覧にだけ書き、変えても定義のファイルが変わらないようにする。置き方は、まだ書き出さない
+	out[path] = jsonio.dumps({k: v for k, v in value.items() if k not in (*formats.LABELS, "placement")}).encode("utf-8")
 	low, high = effects.bounds(value)
 	return {"id": name, **_labels(value), "description": value["description"], "file": path, "bounds": _bounds(np.array([low, high])), "materials": effects.textures(value),
 		"behaviors": [{"name": b["name"], **({"lights": b["lights"]} if b["lights"] else {})} for b in value["behaviors"]]}

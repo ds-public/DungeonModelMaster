@@ -10,7 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import backup, changes, compare, opened, preview, work
-from ..assets import environments, formats, history, jsonio, links, lock
+from ..assets import environments, formats, history, jsonio, links, lock, placing
 from ..assets.places import STATE
 from ..assets.editing import Editor
 from ..assets.store import Target, check, parse_target, upgrade
@@ -46,6 +46,7 @@ class Comparison:
 
 class Session(QObject):
 	viewChanged = Signal(str)		# 変わった項目。空文字はすべて
+	replaced = Signal()		# 試し置きのものの、置き方の付ける相手か寄せ方が変わった
 	selected = Signal(str)
 	reloaded = Signal()
 	workChanged = Signal(dict)
@@ -70,6 +71,7 @@ class Session(QObject):
 		if self.view.get("set") not in store.sets():
 			self.view["set"] = next(iter(store.sets()), None)
 		self._drop_missing()
+		self.tried = self._trial_value()		# 試し置きのものの、最後に見た内容
 		self.comparison, self.busy = None, ""
 		self.work = work.read(store)
 		self.signature, self.retry = self._sign(), 0
@@ -207,8 +209,25 @@ class Session(QObject):
 		self.relabeled.emit(str(target))
 		if not quiet:
 			self.amended.emit(str(target))
+		self._follow()
 		self.saved.emit()
 		return True
+
+	def _trial_value(self):
+		trial = self.view.get("trial")
+		try:
+			return self.store.load(parse_target(f"{self.view['set']}/{trial['target']}")) if trial else None
+		except (ToolError, OSError):
+			return None
+
+	def _follow(self):
+		"""試し置きのものの置き方が、付ける相手か寄せ方から変わっていれば、置き直すよう知らせる。画面で試しに変えた付ける相手は、保つ。"""
+		old, self.tried = self.tried, self._trial_value()
+		if not old or not self.tried or (old["type"], old["id"]) != (self.tried["type"], self.tried["id"]) or placing.rule(old) == placing.rule(self.tried):
+			return
+		on, new = self.view["trial"]["on"], placing.rule(self.tried)
+		if new["on"] != on or new.get("align") != placing.rule(old, on).get("align"):
+			self.replaced.emit()
 
 	def _edit(self, target, value, text):
 		"""1 つのファイルだけを、未保存の変更として変える。絵と形が変わらない変更に使い、画像は確かめ直さない。変えられたら True。"""
@@ -434,6 +453,8 @@ class Session(QObject):
 				del use[key]
 		if not use.get("walls", True):
 			del use["walls"]
+		if self.view.get("trial") and not self._exists(f"{name}/{self.view['trial']['target']}"):
+			del self.view["trial"]
 		if self.view["selected"] and not self._exists(self.view["selected"]):
 			self.view["selected"] = ""
 
@@ -464,6 +485,8 @@ class Session(QObject):
 		self.changed(path)
 
 	def changed(self, path):
+		if path == "trial":
+			self.tried = self._trial_value()
 		self.viewChanged.emit(path)
 		self.saver.start()
 
@@ -486,6 +509,7 @@ class Session(QObject):
 		self.end_comparison()
 		self.view.update(set=name, selected="", use={})
 		self.view.pop("environment", None)
+		self.view.pop("trial", None)
 		self.reloaded.emit()
 		self.changed("")
 
@@ -653,6 +677,7 @@ class Session(QObject):
 			self.view.update(set=next(iter(self.store.sets()), None), selected="", use={})
 		self._drop_missing()
 		self.reloaded.emit()
+		self._follow()
 
 	def again(self):
 		"""書き込みの途中に読んだ場合に備え、少し後に読み直す。"""

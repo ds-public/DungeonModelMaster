@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import preview
-from ..assets import formats
+from ..assets import formats, placing
 from ..assets.store import Target, parse_target
 from ..errors import ToolError
 from . import theme, tips
@@ -65,6 +65,7 @@ class GroupTabs(QWidget):
 
 class AssetList(QWidget):
 	use = Signal(str)
+	try_out = Signal(str)
 	exclude = Signal(str)
 	add = Signal()
 	add_set = Signal()
@@ -261,8 +262,11 @@ class AssetList(QWidget):
 			# 選んでいる間に一覧が作り直されても使えるよう、先に取り出す
 			name, kind = item.data(Qt.ItemDataRole.UserRole), item.data(Qt.ItemDataRole.UserRole + 3)
 			menu = QMenu(self)
+			if kind in placing.KINDS or parse_target(name).kind == "particles":
+				menu.addAction("試しに置く", lambda: self.try_out.emit(name))
 			if kind in SLOT_OF:
 				menu.addAction("迷宮で使う", lambda: self.use.emit(name))
+			if menu.actions():
 				menu.addSeparator()
 			menu.addAction("パーツセットから除外", lambda: self.exclude.emit(name))
 			tips.describe_menu(menu, tips.ASSET_MENU)
@@ -612,6 +616,15 @@ class MapPanel(Form):
 			return
 		value = {"walls": [{"part": target.name, "weight": 1}], "objects": [target.name]}.get(slot, target.name)
 		self.session.set(f"use.{slot}", value)
+		view = self.session.view
+		if preview.shows(view["map"], view, slot):
+			return
+		found = next((key for key in preview.MAPS if preview.shows(key, view, slot)), None)
+		if found:
+			self.session.choose_map(found)
+			self.session.notice.emit(f"置く場所のあるタイプ「{preview.MAPS[found].title}」に切り替えました")
+		else:
+			self.session.notice.emit("天井を「なし」にしているため、表示されません")
 
 
 class HistoryPanel(QWidget):

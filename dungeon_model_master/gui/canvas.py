@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from .. import preview
 from ..assets.store import Target
 from ..errors import ToolError
+from ..trial import NOT_WHOLE
 from ..shape.effects import BACKGROUNDS, Effect
 from ..shape.parts import Model, idle
 from ..texture import images
@@ -21,6 +22,7 @@ GAP = 4
 MOVE_TIME = 0.25
 CLOSEST, ZOOM_STEP = 10.0, 1.2		# 拡大の上限と、ホイールの 1 目盛りの倍率
 FARTHEST, BACK_STEP = 5.0, 0.5		# カメラを後ろへ下げる上限と、ホイールの 1 目盛りの長さ（m）
+GRAB = 6		# 試し置きの範囲の外側でも、つかめる幅（画素）
 SLIP = 4		# この距離（画素）を超えて動かすまでは、クリックとみなす
 WALK = {Qt.Key.Key_W: 0, Qt.Key.Key_Up: 0, Qt.Key.Key_S: 180, Qt.Key.Key_Down: 180, Qt.Key.Key_Q: -90, Qt.Key.Key_E: 90}
 TURN = {Qt.Key.Key_A: -90, Qt.Key.Key_Left: -90, Qt.Key.Key_D: 90, Qt.Key.Key_Right: 90}
@@ -142,6 +144,7 @@ class DungeonCanvas(Canvas):
 
 	zoomed = Signal()		# 倍率か、カメラを下げた長さ
 	scrolled = Signal()		# 拡大した画像の中の、表示する位置
+	noted = Signal(list)		# 試し置きで気を付けること
 
 	def __init__(self, session, renderer):
 		super().__init__(session, renderer)
@@ -152,6 +155,7 @@ class DungeonCanvas(Canvas):
 		# 100% の大きさ、倍率、表示する部分の左上（全体を 1 とする）、カメラを下げた長さ（m）
 		self.canvas, self.zoom, self.corner, self.back = QSize(1, 1), 1.0, (0.0, 0.0), 0.0
 		self.pressed = None		# 押した位置。動かし始めたら None
+		self.hold = None		# 動かしている試し置きの、(始めの offset, 動かした画素)
 		# 松明や草など、続けて再生するもの。paused は「アニメーション停止」、frozen は AI の作業中
 		self.time, self.last, self.paused, self.frozen = 0.0, None, False, False
 		self.player = QTimer(self, interval=33, timeout=self._play)
@@ -209,17 +213,22 @@ class DungeonCanvas(Canvas):
 	def facing(self):
 		return round(self.where()[1] / 90) * 90
 
-	def render(self, index, store, size):
+	def scene(self, store):
 		name = self.session.view["set"]
 		if name is None:
 			raise ToolError("empty", "セットがありません。AI に作成を依頼してください")
 		key = str(store.root)
 		if key not in self.scenes:
 			self.scenes[key] = preview.Scene(store, name, self.renderer)
+		return self.scenes[key]
+
+	def render(self, index, store, size):
+		scene = self.scene(store)
 		self.renderer.resize(size)
-		scene = self.scenes[key]
 		image = scene.draw(self.session.view, self._openness(scene), self._eye(), self.time, self.part(), self.back)
 		self.triangles = scene.triangles
+		if index == len(self.session.stores()) - 1:
+			self.noted.emit([text for _, text in scene.notes(self.session.view)])
 		if self.playing() and not self.player.isActive():
 			self.player.start()
 		return image
@@ -270,6 +279,51 @@ class DungeonCanvas(Canvas):
 			self.travel = (start, (tuple(cell), b, camera["pitch"]), time.monotonic())
 			self.clock.start()
 		self.session.changed("camera")
+
+	#-----------------------------------------------------------
+	# 試し置き
+
+	def try_out(self, target, on=None):
+		"""置物を 1 つ、視点の前に置く。見える場所がなければ、視点を動かす。target は「種類/名前」。"""
+		self.stop()
+		self.magnify(1.0)
+		self.retreat(0.0)
+		w, h = self.extent()
+		value, stand, whole = self.scene(self.session.stores()[-1]).locate(preview.check_view({k: v for k, v in self.session.view.items() if v is not None and k != "trial"}, "表示設定"), target, w / h, on)
+		self.session.set("trial", value)
+		if stand:
+			self._go(*stand)
+		if not whole:
+			self.session.notice.emit(NOT_WHOLE)
+
+	def _spot(self, pos):
+		"""画面の位置を、画像の全体の中央を 0、端を 1 とした位置にする。"""
+		(w, h), (x, y) = self.extent(), self.offset()
+		return np.array([(pos.x() % (self.pane()[0] + GAP) + x) / w * 2 - 1, 1 - (pos.y() + y) / h * 2])
+
+	def _aim(self):
+		"""試し置きを描いた場面と視点。なければ None。"""
+		scene = self.scenes.get(str(self.session.stores()[-1].root))
+		if scene is None or not scene.placed or not self.session.view.get("trial"):
+			return None
+		w, h = self.extent()
+		return scene, scene.eye(self.session.view, w / h, self.back, self._eye())
+
+	def _grab(self, pos):
+		"""置物の上で押したら、動かし始める。"""
+		aim = None if self.travel else self._aim()
+		if aim and aim[0].holding(self.session.view, aim[1], self._spot(pos), np.divide(GRAB * 2, self.extent())):
+			self.hold = list(self.session.view["trial"]["offset"]), [0.0, 0.0]
+
+	def _slide(self, dx, dy):
+		start, moved = self.hold
+		moved[0] += dx
+		moved[1] += dy
+		aim, (w, h) = self._aim(), self.extent()
+		if aim:
+			self.setCursor(Qt.CursorShape.SizeAllCursor)
+			view = self.session.view
+			self.session.set("trial.offset", aim[0].dragged(view, aim[1], start, view["trial"]["offset"], np.array([moved[0] / w * 2, -moved[1] / h * 2])))
 
 	#-----------------------------------------------------------
 	# 拡大
@@ -400,11 +454,13 @@ class DungeonCanvas(Canvas):
 		self.setFocus()
 		# AI の作業が始まって、離したことが届かなかったボタンは忘れる
 		if self.grip is None or not event.buttons() & self.grip[0]:
-			self.grip, self.pressed = (event.button(), event.position()), event.position()
+			self.grip, self.pressed, self.hold = (event.button(), event.position()), event.position(), None
+			if event.button() == Qt.MouseButton.LeftButton:
+				self._grab(event.position())
 
 	def mouseReleaseEvent(self, event):
 		if self.grip and event.button() == self.grip[0]:
-			clicked, self.grip, self.pressed = self.pressed is not None, None, None
+			clicked, self.grip, self.pressed, self.hold = self.pressed is not None, None, None, None
 			self.unsetCursor()
 			if clicked and event.button() == Qt.MouseButton.MiddleButton:
 				self.recover()
@@ -435,7 +491,10 @@ class DungeonCanvas(Canvas):
 			self.magnify(self.zoom * ZOOM_STEP ** steps, event.position())
 
 	def drag(self, button, dx, dy):
-		"""右ドラッグで見回す。拡大している間は、右と中のドラッグで見える所を動かすため、左ドラッグで見回す。"""
+		"""右ドラッグで見回す。拡大している間は、右と中のドラッグで見える所を動かすため、左ドラッグで見回す。試し置きの上で左ボタンを押したときは、それを動かす。"""
+		if self.hold:
+			self._slide(dx, dy)
+			return
 		if button != (Qt.MouseButton.LeftButton if self.zoom > 1 else Qt.MouseButton.RightButton):
 			if button != Qt.MouseButton.LeftButton and any(self.room()):
 				self.setCursor(Qt.CursorShape.ClosedHandCursor)

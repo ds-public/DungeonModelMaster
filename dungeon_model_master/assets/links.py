@@ -1,7 +1,7 @@
 """アセット同士の参照。"""
 
 from ..errors import ToolError
-from . import fields, formats
+from . import fields, formats, placing
 from .store import Target, slots
 
 
@@ -87,6 +87,8 @@ def check(store, target, value, loaded=None):
 			fields.problem(issues, "reference_unlisted", path, f"{to} は、パーツセットから除外されています。dmm include で戻してください")
 		elif kind and (part := fetch("parts", to.name)) and part["kind"] != kind:
 			fields.problem(issues, "reference_kind", path, f"{to} の種類は {part['kind']} です（{kind} が必要）")
+	if target.kind in ("parts", "particles"):
+		placing.check_parent(value, lambda name: fetch("parts", name), issues)
 	twin = stand_in(target)
 	if twin and store.exists(twin):
 		fields.problem(issues, "name_taken", ("id",), f"{twin} と名前が重なっています。パーツとパーティクルには、別の名前を付けてください")

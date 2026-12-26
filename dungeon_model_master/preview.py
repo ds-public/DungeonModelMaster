@@ -7,11 +7,12 @@ from dataclasses import dataclass, field
 import numpy as np
 from dungeon_kit import air, boards, daytime, overlay, particle
 from dungeon_kit import animation as motion
-from dungeon_kit.dungeon import DEEP, STEP, YAW, Assignment, Grid, Item, Openings, arrange, edge_key, viewpoint
+from dungeon_kit.dungeon import DEEP, SIDES, STEP, YAW, Assignment, Grid, Item, Openings, arrange, edge_key, viewpoint
 from dungeon_kit.mesh import placement
 from dungeon_kit.render import LAMPS, Camera, Lamp, Lighting, Look, flowing
 from PIL import Image
 
+from . import trial
 from .assets import environments, formats, jsonio
 from .assets.fields import Choice, Flag, Name, Record, Sequence, Text
 from .assets.formats import integer, number, part_ref, record
@@ -122,6 +123,14 @@ VIEW = Record({
 		"tiers": integer(2, 1, 4, "天井がないときに壁を積む段数"),
 		"doorsOpen": Flag(False),
 	}),
+	"trial": Record({
+		"target": Text(doc="置いているもの。parts/<名前> か particles/<名前>"),
+		"on": Choice(tuple(trial.ON), doc="付ける相手。パーツの置き方と違ってもよい"),
+		"cell": Sequence(integer(low=-1000, high=1000), 2, 2, doc="置いたマス。柱の位置では、北東の角に柱の立つマス"),
+		"side": Choice(SIDES, doc="背にする方角。壁に付けるものでは、その壁"),
+		"offset": formats.vector(3, -20, 20, [0, 0, 0], "置き方で決まる場所から、右、上、手前への距離（m）"),
+		"turn": number(0, -360, 360, "置き方で決まる向きからの角度（度）"),
+	}, formats.OMIT, "試し置き。1 つの置物を、視点の前に置いている状態"),
 	"environment": Name(formats.OMIT, doc="パーツセットの環境（光、フォグ、空、色味、画面の演出）の id。省略時は先頭のもの"),
 	"time": Choice(daytime.TIMES, daytime.DEFAULT, "ゲームの時刻に従う環境（time が clock）を見る時間帯"),
 	# 環境に、保存せずに重ねて試す値。画面では使わない
@@ -276,7 +285,8 @@ class Scene:
 		self.models, self.finishes, self.clips, self.plants = {}, {}, {}, {}
 		# パーツの名前 → 流れる絵。tiled は、並べて使う画像の名前
 		self.flows, self.tiled = {}, set()
-		self.particles, self.sheets, self.backdrops = {}, {}, {}
+		self.particles, self.sheets, self.backdrops, self.outlines = {}, {}, {}, {}
+		self.room, self.placed = None, ()		# 試し置きの計算に使う壁と柱、置いている (Thing, Item) の一覧
 		self.groups = self.doors = self.key = self.closed = None
 		self.fallen, self.fall, self.overlay, self.airs, self.last = {}, None, overlay.Overlay(), None, None
 
@@ -439,16 +449,95 @@ class Scene:
 			out.append((Item(name, at, 0.0, None, (f.cell,)), f.action, f.slot in formats.PARTICLES))
 		return out, items
 
-	def _build(self, view):
+	def outline(self, kind, name):
+		"""置物の、原点から見た頂点。"""
+		if (kind, name) not in self.outlines:
+			value = self.part(name) if kind == "parts" else self.particle(name)
+			self.outlines[kind, name] = trial.bounds(kind, value, lambda one: self.part(one) and self.meshes[one])
+		return self.outlines[kind, name]
+
+	def _arranged(self, view):
+		"""並べたパーツと、試し置きの計算に使う壁と柱。"""
 		place, layout = MAPS[view["map"]], view["layout"]
-		cell, use = self.assignment(view)
-		self.cell = cell
-		items = arrange(place.grid, use, cell["size"], cell["height"], layout["seed"], layout["pillars"], layout["pillarRatio"], has_ceiling(view), layout["tiers"], place.objects, place.openings)
+		self.cell, use = self.assignment(view)
+		size, height = self.cell["size"], self.cell["height"]
+		items = arrange(place.grid, use, size, height, layout["seed"], layout["pillars"], layout["pillarRatio"], has_ceiling(view), layout["tiers"], place.objects, place.openings)
+		opened = set(door_places(view["openDoors"]))
+		closed = frozenset(k for k, kind in place.grid.edges.items() if kind == "door" and k not in opened and not layout["doorsOpen"])
+		room = trial.Room(place.grid, size, height, has_ceiling(view), closed)
+		for item in items:
+			room.add(item, self.part(item.part))
+		return items, room
+
+	def locate(self, view, target, aspect, on=None):
+		"""試し置きの場所を決め、(trial の値, 動かす視点か None, 全体が収まるか) を返す。view は check_view の値。"""
+		_, room = self._arranged(view)
+		one = trial.thing(self, target, on)
+		cell, side, stand, whole = trial.locate(room, one, view["camera"], *camera_state(view), aspect)
+		return {"target": target, "on": one.rule["on"], "cell": list(cell), "side": side, "offset": [0, 0, 0], "turn": 0}, stand, whole
+
+	def _tried(self, view):
+		"""試し置きのものを、(Item, 再生するものの名前, パーティクルか) の一覧にする。置けないときは、知らせて置かない。"""
+		self.placed, value = (), view.get("trial")
+		if not value:
+			return []
+		try:
+			one = trial.thing(self, value["target"], value["on"])
+		except ToolError as e:
+			self.warnings.append({"code": "trial", "target": self.set_name, "message": f"試し置きを表示できません: {e.message}"})
+			return []
+		cells = self.room.touching(one.root.rule, tuple(value["cell"])) or (tuple(value["cell"]),)
+		self.placed = tuple((t, Item(t.name, np.eye(4), 0.0, None, cells)) for t in trial.chain(one))
+		return [(item, None, t.kind == "particles") for t, item in self.placed]
+
+	def _settle(self, view):
+		"""試し置きのものを、今の位置に動かす。並べ直さずに済むよう、行列だけを変える。"""
+		if self.placed:
+			value = view["trial"]
+			for one, item in self.placed:
+				item.matrix[:] = self.room.matrix(one, tuple(value["cell"]), value["side"], value["offset"], value["turn"])
+
+	def eye(self, view, aspect, back=0.0, at=None):
+		"""画面の位置と、置いた場所を対応させる視点。"""
+		return trial.Eye.of(self.room, view["camera"], *(at or camera_state(view)), aspect, back)
+
+	def holding(self, view, eye, spot, slack):
+		"""画面の位置 spot に、試し置きのものがあるか。spot は画面の中央を 0、端を 1 とする。slack は、外側でも含める幅。"""
+		for one, item in self.placed:
+			spots, depth = eye.project(trial.transform(item.matrix, one.points))
+			spots = spots[depth > 0.05]
+			if len(spots) and (spots.min(axis=0) - slack <= spot).all() and (spots.max(axis=0) + slack >= spot).all():
+				return trial.shown(self.room, eye, one, item.matrix, item.cells)
+		return False
+
+	def dragged(self, view, eye, start, offset, shift):
+		"""画面の上で shift だけ動かしたときの、試し置きの offset。付いている面に沿って動かす。start は動かし始めの offset。"""
+		value = view["trial"]
+		return trial.slide(self.room, self.placed[-1][0].root, eye, tuple(value["cell"]), value["side"], start, offset, shift)
+
+	def notes(self, view):
+		"""試し置きの、今の場所で気を付けること。(code, 文) の一覧。描いた後に使う。"""
+		if not self.placed or "trial" not in view:
+			return []
+		value = view["trial"]
+		return trial.notes(self.room, self.placed[-1][0], tuple(value["cell"]), value["side"], value["offset"], value["turn"])
+
+	def _build(self, view):
+		place = MAPS[view["map"]]
+		items, self.room = self._arranged(view)
 		base = self.store.load(Target(self.set_name)).get("preview", {})
 		fittings, items = self._fit(place, items, {**base, **view["use"]})
+		tried = self._tried(view)
+		if self.placed and self.placed[0][0].rule.get("align") != "pillar":
+			# 重ならないよう、同じマスに固定で置くものを隠す
+			spots = {i.cells for _, i in self.placed}
+			items = [i for i in items if not (i.cells in spots and self.part(i.part)["kind"] == "object")]
+			fittings = [f for f in fittings if f[0].cells not in spots or not f[2] and self.part(f[0].part)["kind"] == "floor"]
+		self._settle(view)
+		loose = {id(i) for i, *_ in tried}
 		self.static, self.doors, self.moving = [], [], []
 		self.lights, self.clouds, count = [], [], {}
-		for item, action, airy in [*((i, None, False) for i in items), *fittings]:
+		for item, action, airy in [*((i, None, False) for i in items), *fittings, *tried]:
 			spot = item.cells[0]
 			seed = motion.place(*spot, 10 + count.get(spot, 0))
 			if airy:
@@ -469,7 +558,7 @@ class Scene:
 			for light in self.part(item.part)["lights"]:
 				self.lights.append((item, light, clip, phase, seed))
 			blend = any(self.finishes[n].alpha == "blend" for mesh, _ in pieces for n in self.names(mesh, 0, False).values())
-			(self.moving if clip or blend or self._flows(item.part) or self._fields(item.part) else self.static).append((item, clip, phase))
+			(self.moving if id(item) in loose or clip or blend or self._flows(item.part) or self._fields(item.part) else self.static).append((item, clip, phase))
 		self.triangles = sum(m.triangles for i, *_ in (*self.static, *self.moving) for m, _ in self._pieces(i.part))
 		self.pictures, self.closed = {}, None
 		self.zones = {p: (_rgb(color, power), _rgb(color, power * 0.8)) for p, (color, power) in place.zones.items()}
@@ -583,11 +672,13 @@ class Scene:
 		"""
 		view = view if "fall" in view else self.dress(view)
 		self.fall = view["fall"]
-		key = jsonio.dumps({k: view[k] for k in ("map", "use", "layout")})
+		tried = view.get("trial")
+		key = jsonio.dumps({**{k: view[k] for k in ("map", "use", "layout")}, "trial": tried and [tried[k] for k in ("target", "on", "cell")]})
 		if key != self.key:
 			self.warnings.clear()
 			self._build(view)
 			self.key = key
+		self._settle(view)
 		sharp, layout = view["texture"]["sharp"], view["layout"]
 		opened = door_places(view["openDoors"])
 		amounts = {i.door: (openness or {}).get(i.door, self.side(i, opened[i.door][:2]) if i.door in opened else 1.0 if layout["doorsOpen"] else 0.0) for i in self.doors}
@@ -637,6 +728,19 @@ class Scene:
 			part = part or (0, 0, 1, 1)
 			lens = Lens.of(lens, part, self.renderer.size[0] / self.renderer.size[1] * part[3] / part[2], distance + back if distance else air.FAR)
 		return self.renderer.draw(groups, lens, light, background, view["texture"]["normal"], sky, sprites=self._sprites(time, sharp, light, seen), tone=tone, time=time, fields=self.fields, overlay=fall)
+
+
+def shows(key, view, slot):
+	"""フロアのタイプ key に、割り当ての枠 slot を使う場所があるか。"""
+	place = MAPS[key]
+	edges = {place.grid.edge(*cell, side) for cell in place.grid.cells for side in SIDES}
+	openings = {"upperWall": place.openings.shafts, "bridge": place.openings.bridges, "grate": place.openings.grates, "stairsUp": place.openings.stairs_up, "stairsDown": place.openings.stairs_down}
+	if slot in openings:
+		return bool(openings[slot])
+	if slot in (*formats.DECOR, *formats.PARTICLES):
+		return any(f.slot == slot for f in place.fittings)
+	return {"objects": bool(place.objects), "door": "door" in edges, "doorWall": "door" in edges, "openingArch": "arch" in edges,
+		"ceiling": has_ceiling({**view, "map": key})}.get(slot, True)
 
 
 def merge(base, change):

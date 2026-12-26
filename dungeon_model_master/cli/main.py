@@ -10,7 +10,7 @@ from dungeon_kit import animation as motion
 from dungeon_kit import particle
 from dungeon_kit.render import Renderer
 
-from .. import __version__, changes, compare, export, opened, preview, renders, work
+from .. import __version__, changes, compare, export, opened, preview, renders, trial, work
 from ..assets import about, editing, environments, formats, gathering, history, jsonio, links, lock
 from ..assets.places import adopt
 from ..assets.store import Store, parse_target, slots
@@ -213,6 +213,7 @@ def build_parser():
 	p.add_argument("--cell", type=cell, metavar="列,行")
 	p.add_argument("--yaw", type=float, help="0 が北で、右回り（度）")
 	p.add_argument("--pitch", type=float, help="上向きが正（度）")
+	p.add_argument("--place", metavar="種類/名前", help="置物、デカール、パーティクルを 1 つ、視点の前に試しに置く。例: parts/torch。見える場所がなければ、視点を動かす")
 	p.add_argument("--set-view", action="append", default=[], metavar="項目=値", help="表示設定の項目。例: fog.end=20")
 	p.add_argument("--size", type=screen, default=(1280, 720), metavar="横x縦")
 	p.add_argument("--out", help="出力先の .png。省略時は .DungeonModelMaster/renders")
@@ -348,10 +349,11 @@ def run_validate(args, store):
 		target = parse_target(r["target"])
 		if target.kind == "parts" and not r["issues"]:
 			r["issues"] = parts.check(store, target)
+	hints = [h for r in results if not r["issues"] and (t := parse_target(r["target"])).kind in ("parts", "particles") for h in trial.hints(store, t, store.load(t))]
 	bad = [r for r in results if r["issues"]]
 	lines = [f"{r['target']}: {i['path']}: {i['message']}" for r in bad for i in r["issues"]]
 	lines.append(f"{len(results)} 件を検査し、{len(bad)} 件に誤りがあります" if bad else f"{len(results)} 件を検査し、誤りはありません")
-	return 3 if bad else 0, {"checked": len(results), "results": bad}, lines, []
+	return 3 if bad else 0, {"checked": len(results), "results": bad}, lines, hints
 
 
 def run_new(args, store):
@@ -736,11 +738,13 @@ def run_render_dungeon(args, store):
 	elif args.view:
 		value = jsonio.load(Path(args.view))
 		preview.check_view(value, args.view)
-	if args.map and args.map != "all" and args.map != value.get("map"):
+	before = value.get("map", "corridor")
+	if args.map and args.map != "all" and args.map != before:
 		# 別のマップでは、元の位置が使えるとは限らない
 		value["map"] = args.map
 		value["camera"] = {k: v for k, v in value.get("camera", {}).items() if k not in ("cell", "yaw", "pitch")}
 		value.pop("openDoors", None)
+	elsewhere = args.map and args.map != "all" and args.map != before
 	camera = {k: v for k, v in (("cell", list(args.cell) if args.cell else None), ("yaw", args.yaw), ("pitch", args.pitch)) if v is not None}
 	value = preview.merge(value, {"camera": camera} if camera else {})
 	for path, new in assignments(args.set_view):
@@ -759,7 +763,10 @@ def run_render_dungeon(args, store):
 		name = store.sets()[0]
 	if not store.exists(parse_target(name)) or "/" in name:
 		raise ToolError("not_found", "セットが見つかりません", name)
-	shots, warnings = [], []
+	shots, warnings, placed = [], [], []
+	# ほかのタイプでは、画面で試しに置いた場所が使えるとは限らないため、選び直す
+	kept = view.pop("trial", None) if args.place or elsewhere or args.map == "all" else None
+	target, on = (args.place, None) if args.place else (kept["target"], kept["on"]) if kept else (None, None)
 	with Renderer(args.size) as renderer:
 		scene = preview.Scene(store, name, renderer)
 		for key in preview.MAPS if args.map == "all" else [view["map"]]:
@@ -767,13 +774,35 @@ def run_render_dungeon(args, store):
 			place, yaw, pitch = preview.camera_state(one)
 			if place not in preview.MAPS[key].grid.cells:
 				raise ToolError("cell_invalid", f"マップ {key} の {place[0]},{place[1]} は通れないマスです")
+			trying = {"map": key}
+			if target:
+				try:
+					one["trial"], stand, whole = scene.locate(one, target, args.size[0] / args.size[1], on)
+				except ToolError as e:
+					if e.code != "no_place" or args.map != "all":
+						raise
+					scene.warnings.append({"code": e.code, "target": f"{name}/{target}", "message": f"{preview.MAPS[key].title}: {e.message}"})
+				else:
+					if stand:
+						place, yaw, pitch = stand
+						one["camera"] = {**one["camera"], "cell": list(place), "yaw": yaw, "pitch": pitch}
+					trying.update(moved=stand is not None, whole=whole)
+			missing = [w for w in scene.warnings if w["code"] == "no_place"]
 			shots.append(scene.draw(one, time=args.time))
+			warnings += [w for w in missing if w not in warnings]
+			if "trial" in one:
+				notes = [] if trying.get("whole", True) else [("not_whole", trial.NOT_WHOLE)]
+				notes += scene.notes(one)
+				placed.append({**trying, **one["trial"], "camera": {"cell": list(place), "yaw": yaw, "pitch": pitch}, "notes": [{"code": c, "message": m} for c, m in notes]})
+				warnings += [{"code": c, "target": f"{name}/{one['trial']['target']}", "message": f"{preview.MAPS[key].title}: {m}"} for c, m in notes]
 			warnings += [w for w in scene.warnings if w not in warnings]
 	image = images.grid(shots, 2) if len(shots) > 1 else shots[0]
 	path = renders.save(store, image, f"dungeon-{args.map or view['map']}", args.out)
 	data = {"set": name, "map": args.map or view["map"], "file": str(path), "size": list(image.size)}
 	if len(shots) == 1:
 		data["camera"] = {"cell": list(place), "yaw": yaw, "pitch": pitch}
+	if placed:
+		data["trials"] = placed
 	return 0, data, [str(path)], warnings
 
 
