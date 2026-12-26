@@ -423,8 +423,9 @@ class Session(QObject):
 	def unseen(self, target):
 		return self.seen.get(str(target)) != self.digest(target)
 
-	def see_all(self):
-		self.seen = {str(t): self.digest(t) for s in self.store.sets() for t in self.store.targets(s)}
+	def see(self, names):
+		"""渡したものを、確認済みとして記録する。"""
+		self.seen.update({name: self.digest(parse_target(name)) for name in names})
 		self._save_seen()
 		self.reloaded.emit()
 

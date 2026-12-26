@@ -167,7 +167,7 @@ def test_theme(gui):  # noqa: F811
 		assert theme.COLORS[name]["notice"] in gui.news.styleSheet()
 		assert "● 更新" in item.text() and item.foreground().color() == QColor(theme.COLORS[name]["notice"])
 	assert kept == ["light", "dark", "light"]
-	gui.session.see_all()
+	gui.assets.see.click()
 	# 一覧は作り直される
 	item = gui.assets.items.item(0)
 	assert "更新" not in item.text() and item.data(Qt.ItemDataRole.ForegroundRole) is None

@@ -20,6 +20,7 @@ from .session import LABELED
 
 KIND_NAMES = {"parts": "パーツ", "textures": "テクスチャ", "animations": "アニメーション", "particles": "パーティクル"}
 LABELS = Qt.ItemDataRole.UserRole + 4		# 一覧の項目に持たせる、[表示用の名前, メモ]
+UNSEEN = Qt.ItemDataRole.UserRole + 5		# 一覧の項目に「更新」の印が付いているか
 SLOT_OF = {"wall": "walls", "doorWall": "doorWall", "door": "door", "pillar": "pillar", "openingArch": "openingArch", "floor": "floor", "ceiling": "ceiling", "object": "objects", "stairsUp": "stairsUp", "stairsDown": "stairsDown", "decal": "decal"}
 
 
@@ -48,10 +49,10 @@ class AssetList(QWidget):
 		self.items.itemClicked.connect(self._choose)
 		self.items.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 		self.items.customContextMenuRequested.connect(self._menu)
-		see = QPushButton("「更新」の印をすべて消す", clicked=session.see_all)
+		self.see = QPushButton("「更新」の印をすべて消す", clicked=self._see)
 		box = QVBoxLayout(self)
 		box.setContentsMargins(6, 6, 6, 6)
-		for w in (self.sets, self.kind, self.search, self.items, see):
+		for w in (self.sets, self.kind, self.search, self.items, self.see):
 			box.addWidget(w)
 		tips.describe(self, tips.SEE, fields=tips.ASSETS)
 		tips.put(self.search.findChild(QToolButton), tips.CLEAR)
@@ -99,6 +100,7 @@ class AssetList(QWidget):
 	def _label(self, item):
 		target = parse_target(item.data(Qt.ItemDataRole.UserRole))
 		new = self.session.unseen(target)
+		item.setData(UNSEEN, new)
 		title = item.data(LABELS)[0]
 		item.setText(f"{target.name}{f'　{title}' if title else ''}{'   ● 更新' if new else ''}\n{KIND_NAMES[target.kind]}  {item.data(Qt.ItemDataRole.UserRole + 2)}")
 		# 印のないものは、配色の文字の色のままとする
@@ -107,6 +109,15 @@ class AssetList(QWidget):
 	def recolor(self):
 		for item in self._each():
 			self._label(item)
+		self._show_see()
+
+	def _see(self):
+		"""一覧に見えている項目の印だけを消す。絞り込みで隠れた項目と、ほかのセットの印は残す。"""
+		self.session.see([item.data(Qt.ItemDataRole.UserRole) for item in self._each() if item.data(UNSEEN) and not item.isHidden()])
+
+	def _show_see(self):
+		"""一覧に見えている項目に「更新」の印がなければ、印を消すボタンを隠す。"""
+		self.see.setVisible(any(item.data(UNSEEN) and not item.isHidden() for item in self._each()))
 
 	def _relabel(self, name):
 		"""名前かメモを変えた項目だけを直す。並べ直すと、押そうとしている項目がずれるため。"""
@@ -138,6 +149,7 @@ class AssetList(QWidget):
 			target = parse_target(item.data(Qt.ItemDataRole.UserRole))
 			text = " ".join((target.name, item.data(Qt.ItemDataRole.UserRole + 1), *item.data(LABELS))).lower()
 			item.setHidden(bool(kind and target.kind != kind) or not all(w in text for w in words))
+		self._show_see()
 
 	def _choose(self, item, _=None):
 		if item:
@@ -147,6 +159,7 @@ class AssetList(QWidget):
 		for item in self._each():
 			if item.data(Qt.ItemDataRole.UserRole) == name:
 				self._label(item)
+		self._show_see()
 
 	def _menu(self, at):
 		item = self.items.itemAt(at)

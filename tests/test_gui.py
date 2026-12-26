@@ -189,6 +189,44 @@ def test_list(gui):
 	assert len([i for i in items._each() if not i.isHidden()]) == 6
 
 
+def test_see_button_follows_the_visible_list(gui):
+	"""印を消すボタンは、一覧に見えている項目に「更新」の印があるときだけ出す。"""
+	items, s = gui.assets, gui.session
+	name = f"{S}/parts/pillar"
+	items.see.click()
+	assert items.see.isHidden()
+	for clear in (lambda: s.select(name), items.see.click):
+		s.seen.pop(name)
+		items.reload()
+		assert not items.see.isHidden()
+		# 絞り込みで見えなくなった印は数えない
+		items.kind.setCurrentIndex(items.kind.findData("textures"))
+		assert items.see.isHidden()
+		items.kind.setCurrentIndex(0)
+		items.search.setText("どれにも当たらない言葉")
+		assert items.see.isHidden()
+		items.search.clear()
+		assert not items.see.isHidden()
+		clear()
+		assert items.see.isHidden()
+
+
+def test_see_button_clears_only_the_visible_list(gui):
+	"""絞り込みで隠れた項目と、ほかのセットの印は残す。"""
+	items, s = gui.assets, gui.session
+	shown, hidden, other = f"{S}/parts/pillar", f"{S}/textures/wall_stone", "other/parts/pillar"
+	s.seen.pop(shown)
+	s.seen.pop(hidden)
+	s.seen[other] = "以前の記録"
+	items.reload()
+	items.kind.setCurrentIndex(items.kind.findData("parts"))
+	items.see.click()
+	assert items.see.isHidden() and shown in s.seen
+	assert hidden not in s.seen and s.seen[other] == "以前の記録"
+	items.kind.setCurrentIndex(0)
+	assert not items.see.isHidden()
+
+
 def test_changes_are_noticed(gui, ready):
 	s = gui.session
 	ready("work", "begin", "柱を調整中")

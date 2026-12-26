@@ -308,7 +308,7 @@ class MainWindow(QMainWindow):
 		self.dungeon, self.asset = DungeonCanvas(session, self.renderer), AssetView(session, self.renderer)
 		self.tabs = QTabWidget()
 		self.tabs.addTab(self.asset, "アセット")
-		self.tabs.addTab(self._dungeon_page(), "迷宮")
+		self.tabs.addTab(self._dungeon_page(), "プレビュー")
 		self.tabs.setCurrentIndex(0 if session.view["display"] == "asset" else 1)
 		self.tabs.currentChanged.connect(self._tab)
 		self.assets, self.maps, self.lights, self.history = AssetList(session, self.renderer), MapPanel(session), LightPanel(session), HistoryPanel(session)
