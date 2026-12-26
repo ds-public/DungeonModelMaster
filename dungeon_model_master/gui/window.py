@@ -359,17 +359,15 @@ class MainWindow(QMainWindow):
 		self.tabs.addTab(self._dungeon_page(), "プレビュー")
 		self.tabs.setCurrentIndex(0 if session.view["display"] == "asset" else 1)
 		self.tabs.currentChanged.connect(self._tab)
-		self.assets, self.maps, self.lights, self.records = AssetList(session, self.renderer), MapPanel(session), EnvironmentPanel(session), HistoryDialog(session, self)
+		self.maps, self.lights, self.records = MapPanel(session), EnvironmentPanel(session), HistoryDialog(session, self)
+		self.assets = AssetList(session, self.renderer, self.lights)
 		self.controls = ControlDialog(self)
 		self.assets.use.connect(self._use)
 		for signal, run, title in ((self.assets.add, self._add_parts, "パーツを追加"), (self.assets.exclude, session.exclude, "パーツセットから除外"),
-				(self.assets.add_set, self._add_set, "パーツセットを追加"), (self.assets.edit_set, self._edit_set, "パーツセットの名前とメモを変更"), (self.assets.delete_set, self._delete_set, "パーツセットを削除")):
+				(self.assets.add_set, self._add_set, "パーツセットを追加"), (self.assets.edit_set, self._edit_set, "パーツセットの名前と説明を変更"), (self.assets.delete_set, self._delete_set, "パーツセットを削除")):
 			signal.connect(lambda *given, run=run, title=title: self._try(title, run, *given))
-		self.settings = QTabWidget()
-		for w, text in ((scroll(self.maps), "外観設定"), (scroll(self.lights), "環境設定")):
-			self.settings.addTab(w, text)
-		# 「アセット」ではプロパティ、「プレビュー」では設定を、同じ幅で出す
-		self.properties, self.side = PropertyPanel(session), QStackedWidget()
+		# 「アセット」ではプロパティ、「プレビュー」では外観設定を、同じ幅で出す
+		self.settings, self.properties, self.side = scroll(self.maps), PropertyPanel(session), QStackedWidget()
 		for w in (self.properties, self.settings):
 			self.side.addWidget(w)
 		self.banner = QWidget()
@@ -389,14 +387,14 @@ class MainWindow(QMainWindow):
 		for w in (self.assets, center, self.side):
 			self.split.addWidget(w)
 		self.split.setStretchFactor(1, 1)
-		self.split.setSizes([270, 1000, 330])
+		self.split.setSizes([310, 960, 330])
 		for i in (0, 2):
 			self.split.setCollapsible(i, True)
 		self.split.setCollapsible(1, False)
 		self.setCentralWidget(self.split)
 		self.tabs.setCornerWidget(self._corner())
 		self._show_settings()
-		self.info, self.news = QLabel(""), QLabel("")
+		self.info, self.news, self.told = QLabel(""), QLabel(""), ""
 		theme.paint(self.news, "color: {notice};")
 		self.statusBar().addWidget(self.info, 1)
 		self.statusBar().addPermanentWidget(self.news)
@@ -411,6 +409,7 @@ class MainWindow(QMainWindow):
 		QApplication.instance().installEventFilter(self.guard)
 		for canvas in (self.dungeon, self.asset.part, self.asset.texture):
 			canvas.status.connect(lambda text, canvas=canvas: self._status(canvas, text))
+		session.reloaded.connect(self._show_status)
 		session.viewChanged.connect(self._changed)
 		session.reloaded.connect(self.dungeon.reload)
 		session.amended.connect(lambda _: self.dungeon.reload())
@@ -490,7 +489,6 @@ class MainWindow(QMainWindow):
 		for w, text in ((self.closeness, tips.CLOSENESS), (self.whole, tips.WHOLE), (self.air, tips.AIR), (self.clock, tips.CLOCK), (self.distance, tips.DISTANCE)):
 			tips.put(w, text)
 		tips.describe_tabs(self.tabs.tabBar(), tips.TABS)
-		tips.describe_tabs(self.settings.tabBar(), tips.PAGES)
 		for i in range(1, self.split.count()):
 			tips.put(self.split.handle(i), tips.BORDER)
 		bar = self.menuBar()
@@ -628,7 +626,7 @@ class MainWindow(QMainWindow):
 		return corner
 
 	def _show_settings(self, _=None):
-		"""右の領域に、アセット表示ではプロパティ、プレビュー表示では設定を出す。"""
+		"""右の領域に、アセット表示ではプロパティ、プレビュー表示では外観設定を出す。"""
 		self.side.setCurrentIndex(self.tabs.currentIndex())
 		self.side.setVisible(self.settings_box.isChecked())
 
@@ -708,7 +706,11 @@ class MainWindow(QMainWindow):
 
 	def _status(self, canvas, text):
 		if canvas.isVisible():
-			self.info.setText(f"{self.session.view['set'] or ''}  |  {text}")
+			self.told = text
+			self._show_status()
+
+	def _show_status(self):
+		self.info.setText(f"{self.session.set_title()}  |  {self.told}")
 
 	def _tell(self, text):
 		self.news.setText(text)

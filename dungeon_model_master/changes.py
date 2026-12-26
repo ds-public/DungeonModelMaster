@@ -14,7 +14,7 @@ from .texture import images
 RELIST = "パーツセットに含めるものの変更"
 PROPERTY = "プロパティの変更"
 ENVIRONMENT = "環境の変更"
-RELABEL = "名前とメモの変更"		# GUI で名前とメモだけを変えたときの説明
+RELABEL = "名前と説明の変更"		# GUI で名前と説明だけを変えたときの説明
 
 
 def _human():
@@ -91,7 +91,7 @@ def save_by_human(store, pending, base, text, force=False):
 			for name in sets:
 				jsonio.commit({p: None for p in history.leftovers(store, name)})
 			refresh(store, sets)
-		recorded(store, text, {"id": _human(), "text": "GUI で名前とメモを変更" if text == RELABEL else "GUI で復元" if text.startswith("履歴 ") else f"GUI で{text}"}, action)
+		recorded(store, text, {"id": _human(), "text": "GUI で名前と説明を変更" if text == RELABEL else "GUI で復元" if text.startswith("履歴 ") else f"GUI で{text}"}, action)
 		failed = []
 		for name in sets:
 			try:

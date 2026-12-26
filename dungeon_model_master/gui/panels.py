@@ -6,8 +6,8 @@ import math
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
-	QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
-	QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+	QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+	QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .. import preview
@@ -16,6 +16,7 @@ from ..assets.store import Target, parse_target
 from ..errors import ToolError
 from . import theme, tips
 from .canvas import thumbnail
+from .fields import Choice, Decimal, Whole
 from .qt_dialogs import ColorDialog
 from .session import LABELED
 from .stage import Flow
@@ -26,19 +27,20 @@ GROUPS = {
 	"すべて": formats.PART_KINDS, "壁": ("wall", "doorWall", "door", "openingArch"), "床": ("floor", "floorSide", "decal"), "天井": ("ceiling",), "柱": ("pillar",),
 	"階段": ("stairsUp", "stairsDown"), "置物": ("object",),
 }
+ENVIRONMENT = "環境"		# パーツの代わりに、環境の一覧と内容を出すタブ
 TIMES = {"morning": "朝", "day": "昼", "evening": "夕", "night": "夜"}
-LABELS = Qt.ItemDataRole.UserRole + 4		# 一覧の項目に持たせる、[表示用の名前, メモ]
+LABELS = Qt.ItemDataRole.UserRole + 4		# 一覧の項目に持たせる、[表示用の名前, 説明]
 UNSEEN = Qt.ItemDataRole.UserRole + 5		# 一覧の項目に「更新」の印が付いているか
 SLOT_OF = {"wall": "walls", "doorWall": "doorWall", "door": "door", "pillar": "pillar", "openingArch": "openingArch", "floor": "floor", "ceiling": "ceiling", "object": "objects", "stairsUp": "stairsUp", "stairsDown": "stairsDown", "decal": "decal"}
 
 
 def _labels(target, value):
-	"""[表示用の名前, メモ]。名前とメモを持たない種類なら、どちらも空。"""
+	"""[表示用の名前, 説明]。名前と説明を持たない種類なら、どちらも空。"""
 	return [value.get(k, "") if target.kind in LABELED else "" for k in formats.LABELS]
 
 
 class GroupTabs(QWidget):
-	"""パーツを種類で絞り込むタブ。幅が足りなければ折り返す。"""
+	"""パーツを種類で絞り込むタブと、環境のタブ。幅が足りなければ折り返す。"""
 
 	changed = Signal()
 
@@ -47,7 +49,7 @@ class GroupTabs(QWidget):
 		self.group, self.buttons = QButtonGroup(self), {}
 		line = Flow(self, 0)
 		line.setContentsMargins(0, 0, 0, 0)
-		for text in GROUPS:
+		for text in (*GROUPS, ENVIRONMENT):
 			button = self.buttons[text] = QPushButton(text, checkable=True, focusPolicy=Qt.FocusPolicy.NoFocus)
 			self.group.addButton(button)
 			line.addWidget(button)
@@ -55,8 +57,11 @@ class GroupTabs(QWidget):
 		theme.paint(self, "QPushButton {{ border: 1px solid palette(mid); padding: 4px 6px; background: palette(button); }} QPushButton:hover {{ background: palette(midlight); }} QPushButton:checked {{ background: palette(highlight); color: palette(highlighted-text); }}")
 		self.group.buttonToggled.connect(lambda _, on: on and self.changed.emit())
 
+	def current(self):
+		return self.group.checkedButton().text()
+
 	def kinds(self):
-		return GROUPS[self.group.checkedButton().text()]
+		return GROUPS.get(self.current(), ())
 
 
 class AssetList(QWidget):
@@ -67,9 +72,10 @@ class AssetList(QWidget):
 	edit_set = Signal()
 	delete_set = Signal()
 
-	def __init__(self, session, renderer):
+	def __init__(self, session, renderer, environments):
+		"""environments は、「環境」のタブで、一覧の代わりに出す画面。"""
 		super().__init__()
-		self.session, self.renderer = session, renderer
+		self.session, self.renderer, self.environments = session, renderer, scroll(environments)
 		self.sets = QComboBox()
 		self.sets.activated.connect(lambda i: session.choose_set(self.sets.itemData(i)))
 		self.more = QPushButton("⋯")
@@ -88,7 +94,7 @@ class AssetList(QWidget):
 		self.kind.currentIndexChanged.connect(self.filter)
 		self.groups = GroupTabs()
 		self.groups.changed.connect(self.filter)
-		self.search = QLineEdit(placeholderText="名前、説明、メモで検索", clearButtonEnabled=True)
+		self.search = QLineEdit(placeholderText="ID、名前、説明で検索", clearButtonEnabled=True)
 		self.search.textChanged.connect(self.filter)
 		self.items = QListWidget(iconSize=QSize(56, 56), uniformItemSizes=True)
 		self.items.currentItemChanged.connect(self._choose)
@@ -102,6 +108,10 @@ class AssetList(QWidget):
 		for w in (self.guide, self.kind, self.groups, self.search, self.items, self.see, self.join):
 			box.addWidget(w)
 		tips.describe(self, {**tips.SEE, **tips.GROUPS}, fields=tips.ASSETS)
+		# 横には動かせないため、内容が切れる幅まで狭めさせない
+		self.environments.setMinimumWidth(environments.minimumSizeHint().width() + self.environments.verticalScrollBar().sizeHint().width() + 2)
+		# 説明は、環境の画面が自分で付ける
+		box.addWidget(self.environments, 1)
 		tips.watch(self.sets.view())
 		tips.put(self.search.findChild(QToolButton), tips.CLEAR)
 		# 縮小画像は、操作を止めないよう 1 つずつ作る
@@ -141,12 +151,11 @@ class AssetList(QWidget):
 				self.items.setCurrentItem(item)
 		self.items.blockSignals(False)
 		self.guide.setText("" if self.items.count() else "このパーツセットは空です。AI にパーツの作成を頼むか、下の「パーツを追加…」で追加してください。空のままでは、書き出せません。" if name else "パーツセットがありません。上の「⋯」から追加するか、AI に作成を頼んでください。")
-		self.guide.setVisible(not self.items.count())
 		self.filter()
 		self.painter.start()
 
 	def _list_sets(self):
-		"""表示用の名前で並べる。名前のないものは識別名で示し、同じ名前が複数あれば識別名を添える。"""
+		"""表示用の名前で並べる。名前のないものは ID で示し、同じ名前が複数あれば ID を添える。"""
 		store, chosen = self.session.store, self.session.view["set"]
 		found = {}
 		for name in store.sets():
@@ -159,7 +168,7 @@ class AssetList(QWidget):
 		self.sets.clear()
 		for (name, (_, memo)), title in zip(found.items(), titles):
 			self.sets.addItem(title if titles.count(title) == 1 else f"{title}（{name}）", name)
-			self.sets.setItemData(self.sets.count() - 1, f"id: {name}" + (f"\n{memo}" if memo else ""), Qt.ItemDataRole.ToolTipRole)
+			self.sets.setItemData(self.sets.count() - 1, f"ID: {name}" + (f"\n{memo}" if memo else ""), Qt.ItemDataRole.ToolTipRole)
 		self.sets.setCurrentIndex(self.sets.findData(chosen))
 		self.sets.setEnabled(bool(found))
 		self.sets.setToolTip(tips.ASSETS["sets"] + (f"\n{self.sets.currentData(Qt.ItemDataRole.ToolTipRole)}" if chosen in found else ""))
@@ -168,7 +177,7 @@ class AssetList(QWidget):
 	def _set_menu(self):
 		menu = QMenu(self)
 		menu.addAction("パーツセットを追加…", self.add_set.emit)
-		for text, signal in (("名前とメモを変更…", self.edit_set), ("パーツセットを削除…", self.delete_set)):
+		for text, signal in (("名前と説明を変更…", self.edit_set), ("パーツセットを削除…", self.delete_set)):
 			menu.addAction(text, signal.emit).setEnabled(self.session.view["set"] is not None)
 		tips.describe_menu(menu, tips.SET_MENU)
 		menu.popup(self.more.mapToGlobal(self.more.rect().bottomLeft()))
@@ -193,10 +202,10 @@ class AssetList(QWidget):
 
 	def _show_see(self):
 		"""一覧に見えている項目に「更新」の印がなければ、印を消すボタンを隠す。"""
-		self.see.setVisible(any(item.data(UNSEEN) and not item.isHidden() for item in self._each()))
+		self.see.setVisible(not self.items.isHidden() and any(item.data(UNSEEN) and not item.isHidden() for item in self._each()))
 
 	def _relabel(self, name):
-		"""名前、メモ、説明などを変えた項目だけを直す。並べ直すと、押そうとしている項目がずれるため。"""
+		"""名前や説明などを変えた項目だけを直す。並べ直すと、押そうとしている項目がずれるため。"""
 		target = parse_target(name)
 		value = self.session.store.load(target)
 		for item in self._each():
@@ -226,6 +235,11 @@ class AssetList(QWidget):
 		# タブは、パーツだけを表示しているときに使う
 		self.groups.setVisible(kind == "parts")
 		kinds = self.groups.kinds() if kind == "parts" else None
+		other = kind == "parts" and self.groups.current() == ENVIRONMENT
+		self.environments.setVisible(other)
+		for w in (self.search, self.items, self.join):
+			w.setHidden(other)
+		self.guide.setHidden(other or self.items.count() > 0)
 		for item in self._each():
 			target = parse_target(item.data(Qt.ItemDataRole.UserRole))
 			text = " ".join((target.name, item.data(Qt.ItemDataRole.UserRole + 1), *item.data(LABELS))).lower()
@@ -257,7 +271,7 @@ class AssetList(QWidget):
 
 
 class LabelBar(QWidget):
-	"""選んでいるパーツかパーティクルの、表示用の名前とメモ。打つのを少し止めるか、ほかを操作すると、未保存の変更になる。"""
+	"""選んでいるパーツかパーティクルの、表示用の名前と説明。打つのを少し止めるか、ほかを操作すると、未保存の変更になる。"""
 
 	def __init__(self, session):
 		super().__init__()
@@ -272,8 +286,11 @@ class LabelBar(QWidget):
 		self.memo.installEventFilter(self)
 		rows = QFormLayout(self)
 		rows.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+		self.id = QLabel(textFormat=Qt.TextFormat.PlainText, textInteractionFlags=Qt.TextInteractionFlag.TextSelectableByMouse)
+		self.id.setMinimumWidth(1)		# 長くても、領域を広げない
+		rows.addRow("ID", self.id)
 		rows.addRow("名前", self.name)
-		rows.addRow("メモ", self.memo)
+		rows.addRow("説明", self.memo)
 		tips.describe(self, fields=tips.LABELS)
 
 	def _type(self):
@@ -296,7 +313,7 @@ class LabelBar(QWidget):
 		self.typed = False
 		memo = self.memo.toPlainText()
 		if len(memo) > formats.MEMO_LIMIT:
-			self.session.failed.emit(f"メモは {formats.MEMO_LIMIT} 文字までです。超えた分を除きました")
+			self.session.failed.emit(f"説明は {formats.MEMO_LIMIT} 文字までです。超えた分を除きました")
 			memo = memo[:formats.MEMO_LIMIT]
 			self._show(self.name.text(), memo)
 		self.session.relabel(self.target, name=self.name.text().strip(), memo=memo.strip())
@@ -309,6 +326,7 @@ class LabelBar(QWidget):
 		if not shown:
 			return
 		value = target.format.fill(self.session.store.load(target))
+		self.id.setText(target.name)
 		self.name.setPlaceholderText(target.name)
 		# 同じ内容を入れ直すと、打っている位置が先頭に戻る
 		if not same or [self.name.text().strip(), self.memo.toPlainText().strip()] != [value["name"], value["memo"]]:
@@ -395,17 +413,17 @@ class Form(QWidget):
 		return self._add(path, label, w, w.setChecked)
 
 	def number(self, path, label, low, high, step=0.1, digits=2, unit=""):
-		w = QDoubleSpinBox(minimum=low, maximum=high, singleStep=step, decimals=digits, suffix=unit, keyboardTracking=False)
+		w = Decimal(minimum=low, maximum=high, singleStep=step, decimals=digits, suffix=unit, keyboardTracking=False)
 		w.valueChanged.connect(lambda v: self.put(path, round(v, digits)))
 		return self._add(path, label, w, w.setValue)
 
 	def integer(self, path, label, low, high):
-		w = QSpinBox(minimum=low, maximum=high, keyboardTracking=False)
+		w = Whole(minimum=low, maximum=high, keyboardTracking=False)
 		w.valueChanged.connect(lambda v: self.put(path, v))
 		return self._add(path, label, w, w.setValue)
 
 	def choice(self, path, label, options):
-		w = QComboBox()
+		w = Choice()
 		for key, text in options.items():
 			w.addItem(text, key)
 		w.currentIndexChanged.connect(lambda _: self.put(path, w.currentData()))
@@ -420,7 +438,7 @@ class Form(QWidget):
 		"""3 つの数の組を、それぞれの欄に分ける。"""
 		boxes = []
 		for i, label in enumerate(labels):
-			w = QDoubleSpinBox(minimum=-5, maximum=5, singleStep=0.1, decimals=2, suffix=" m", keyboardTracking=False)
+			w = Decimal(minimum=-5, maximum=5, singleStep=0.1, decimals=2, suffix=" m", keyboardTracking=False)
 			w.valueChanged.connect(lambda v, i=i: self.put(path, [round(v, 2) if k == i else old for k, old in enumerate(self.value(path))]))
 			self._row(path, label, w)
 			tips.put(w, tips.VALUES[path][i])
@@ -452,13 +470,13 @@ class MapPanel(Form):
 
 	def __init__(self, session):
 		super().__init__(session)
-		self.section("マップ")
-		self.maps = QComboBox()
+		self.section("フロア")
+		self.maps = Choice()
 		for key, place in preview.MAPS.items():
 			self.maps.addItem(place.title, key)
 		self.maps.currentIndexChanged.connect(lambda _: session.choose_map(self.maps.currentData()))
-		self._add("map", "マップ", self.maps, lambda v: self.maps.setCurrentIndex(self.maps.findData(v)))
-		self.choice("layout.ceiling", "天井", {"auto": "マップに合わせる", "on": "あり", "off": "なし"})
+		self._add("map", "タイプ", self.maps, lambda v: self.maps.setCurrentIndex(self.maps.findData(v)))
+		self.choice("layout.ceiling", "天井", {"auto": "フロアに合わせる", "on": "あり", "off": "なし"})
 		self.integer("layout.tiers", "天井なしの段数", 1, 4)
 		self.check("layout.doorsOpen", "すべての扉を開く")
 		self.section("割り当て")
@@ -468,7 +486,7 @@ class MapPanel(Form):
 		self.combos = {}
 		for key, label in self.NAMES.items():
 			# 長い名前は省いて示し、領域の幅に収める
-			w = self.combos[key] = QComboBox(sizeAdjustPolicy=QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon, minimumContentsLength=8)
+			w = self.combos[key] = Choice(sizeAdjustPolicy=Choice.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon, minimumContentsLength=8)
 			w.activated.connect(lambda _, key=key, w=w: session.set(f"use.{key}", w.currentData()))
 			self.rows.addRow(label, w)
 			tips.put(w, tips.USE.format(label))
@@ -494,10 +512,10 @@ class MapPanel(Form):
 		self.fill()
 
 	def fill(self):
-		"""セットのパーツに合わせて、選択肢を作り直す。表示用の名前で示し、同じ名前を見分けられるよう、説明に識別名とメモを出す。"""
+		"""セットのパーツに合わせて、選択肢を作り直す。表示用の名前で示し、同じ名前を見分けられるよう、説明に ID と説明を出す。"""
 		name, store = self.session.view["set"], self.session.store
 		kinds, base = {}, {}
-		self.titles, self.notes = {}, {}		# 識別名 → 表示用の名前、説明に出す文
+		self.titles, self.notes = {}, {}		# ID → 表示用の名前、説明に出す文
 		try:
 			if name:
 				for part in store.names(name, "parts"):
@@ -541,7 +559,7 @@ class MapPanel(Form):
 		value = self.session.store.load(target)
 		title, memo = _labels(target, value)
 		self.titles[target.kind, target.name] = title or target.name
-		self.notes[target.kind, target.name] = f"id: {target.name}" + (f"\n{memo}" if memo else "")
+		self.notes[target.kind, target.name] = f"ID: {target.name}" + (f"\n{memo}" if memo else "")
 		return value
 
 	def _key(self, slot, name):
@@ -555,7 +573,7 @@ class MapPanel(Form):
 		self.walls.clear()
 		self.rates = {}
 		for part in names:
-			row, check, rate = QWidget(), QCheckBox(self.titles["parts", part], checked=part in weights), QDoubleSpinBox(minimum=0.1, maximum=100, decimals=1, value=weights.get(part, 1), keyboardTracking=False)
+			row, check, rate = QWidget(), QCheckBox(self.titles["parts", part], checked=part in weights), Decimal(minimum=0.1, maximum=100, decimals=1, value=weights.get(part, 1), keyboardTracking=False)
 			rate.setFixedWidth(70)
 			tips.put(check, tips.WALL)
 			self._tell(check, tips.WALL, self.notes["parts", part])
@@ -704,13 +722,13 @@ class PreviewDialog(QDialog):
 		self.session = session
 		self.setWindowTitle("プレビューの設定")
 		low, high = preview.SIZES
-		self.wide, self.tall = (QSpinBox(minimum=low, maximum=high, suffix=" px") for _ in range(2))
-		self.angle = QDoubleSpinBox(minimum=20, maximum=110, decimals=1, suffix=" 度")
+		self.wide, self.tall = (Whole(minimum=low, maximum=high, suffix=" px") for _ in range(2))
+		self.angle = Decimal(minimum=20, maximum=110, decimals=1, suffix=" 度")
 		self.ratio = QLabel("")
 		form = QFormLayout(self)
 		for text, w in (("幅", self.wide), ("高さ", self.tall), ("縦横比", self.ratio), ("カメラの縦の画角", self.angle)):
 			form.addRow(text, w)
-		note = QLabel("幅と高さは、「全体表示」を外したときの縦横比に使います。画角は、どちらの表示にも効き、「外観設定」の「視野」と同じものです。", wordWrap=True)
+		note = QLabel("幅と高さは、「全体表示」を外したときの縦横比に使います。画角は、どちらの表示にも効き、プレビューの右側の「視野」と同じものです。", wordWrap=True)
 		theme.paint(note, "color: {weak};")
 		form.addRow(note)
 		box = QDialogButtonBox()

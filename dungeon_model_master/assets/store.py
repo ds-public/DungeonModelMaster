@@ -27,7 +27,7 @@ class Target:
 
 	@property
 	def key(self):
-		"""識別名を書く項目。セット、テクスチャ、パーツ、パーティクルの name は、表示用の名前になる。"""
+		"""ID を書く項目。セット、テクスチャ、パーツ、パーティクルの name は、表示用の名前になる。"""
 		return "id" if self.kind in ("sets", "textures", "parts", "particles") else "name"
 
 	@property

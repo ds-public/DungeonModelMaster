@@ -78,7 +78,7 @@ def _bounds(points):
 
 
 def _labels(value):
-	"""表示用の名前とメモ。空のものは書かない。"""
+	"""表示用の名前と説明。空のものは書かない。"""
 	return {k: value[k] for k in formats.LABELS if value.get(k)}
 
 
@@ -124,7 +124,7 @@ def _particles(store, set_name, names):
 def _particle(store, set_name, name, value, out):
 	"""定義のファイルを加え、一覧の項目を返す。"""
 	path = f"Models/{PARTICLE_FOLDER}/{name}.particle.json"
-	# 名前とメモは一覧にだけ書き、変えても定義のファイルが変わらないようにする
+	# 名前と説明は一覧にだけ書き、変えても定義のファイルが変わらないようにする
 	out[path] = jsonio.dumps({k: v for k, v in value.items() if k not in formats.LABELS}).encode("utf-8")
 	low, high = effects.bounds(value)
 	return {"id": name, **_labels(value), "description": value["description"], "file": path, "bounds": _bounds(np.array([low, high])), "materials": effects.textures(value),
@@ -311,7 +311,7 @@ def renew(store, set_name, targets):
 
 
 def relabel(store, set_name):
-	"""書き出し済みの一覧の、表示用の名前とメモと、環境だけを、今の内容に揃える。変えたら True。モデルや画像は作り直さない。"""
+	"""書き出し済みの一覧の、表示用の名前と説明と、環境だけを、今の内容に揃える。変えたら True。モデルや画像は作り直さない。"""
 	path = store.root / "output" / set_name / LIST
 	value = read_list(path.parent, set_name)
 	if value is None:

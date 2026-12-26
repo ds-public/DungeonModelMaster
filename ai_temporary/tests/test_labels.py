@@ -132,7 +132,7 @@ def test_edit_on_screen(gui, ready, root, snapshot):  # noqa: F811
 	s.select(f"{S}/animations/door_open")
 	assert bar.isHidden()
 	s.select(f"{S}/textures/wall_brick")
-	assert not bar.isHidden() and bar.name.placeholderText() == "wall_brick"
+	assert not bar.isHidden() and bar.name.placeholderText() == bar.id.text() == "wall_brick"
 	bar.name.setText("レンガ")
 	bar._type()
 	bar.commit()
@@ -152,7 +152,7 @@ def test_edit_on_screen(gui, ready, root, snapshot):  # noqa: F811
 	# 打っている途中でも、保存に含める
 	assert gui.save() and not s.dirty
 	assert labels(s.store.load(s.target())) == {"name": "Taru", "memo": "a\nb"} == labels(listed(root, "barrel"))
-	assert history.load(s.store, history.numbers(s.store)[-1])["work"]["text"] == "GUI で名前とメモを変更"
+	assert history.load(s.store, history.numbers(s.store)[-1])["work"]["text"] == "GUI で名前と説明を変更"
 	assert bar.name.text() == "Taru" and bar.memo.toPlainText() == "a\nb"
 	gui.assets.search.setText("taru")
 	assert [i.data(Qt.ItemDataRole.UserRole) for i in gui.assets._each() if not i.isHidden()] == [BARREL]

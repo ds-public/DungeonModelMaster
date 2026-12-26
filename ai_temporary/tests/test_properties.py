@@ -62,8 +62,8 @@ def test_every_asset(gui, panel):  # noqa: F811
 			continue
 		s.select(str(target))
 		assert "表示できない項目" not in titles(panel), target
-		assert field(panel, "基本", "識別名").text() == target.name
-		assert isinstance(field(panel, "基本", "識別名"), QLabel) and not tips.missing(panel)
+		name = field(panel, "基本", "ID") if target.kind == "animations" else panel.labels.id
+		assert name.text() == target.name and isinstance(name, QLabel) and not tips.missing(panel)
 	assert not wrong and not s.dirty
 
 
@@ -84,12 +84,12 @@ def test_mounts(gui, panel, root, snapshot):  # noqa: F811
 	wrong = []
 	s.failed.connect(wrong.append)
 	for text in (before[0]["id"], "火"):
-		name = field(panel, "取り付け位置 2", "識別名")
+		name = field(panel, "取り付け位置 2", "ID")
 		name.setText(text)
 		name.textEdited.emit(text)
 		panel.commit()
 		QTest.qWait(20)
-		assert field(panel, "取り付け位置 2", "識別名").text() == "point"
+		assert field(panel, "取り付け位置 2", "ID").text() == "point"
 	assert len(wrong) == 2
 	name = field(panel, "取り付け位置 2", "名前")
 	name.setText("飾り")
@@ -149,7 +149,7 @@ def test_not_exported(gui, panel, root):  # noqa: F811
 def test_typing_and_wheel(gui, panel):  # noqa: F811
 	s = gui.session
 	s.select(TORCH)
-	text = field(panel, "基本", "説明")
+	text = field(panel, "基本", "制作用の説明")
 	text.setPlainText("掛ける松明")
 	# 打った直後にほかを選んでも、元のものに付く
 	s.select(LAMP)

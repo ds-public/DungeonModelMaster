@@ -12,7 +12,7 @@ from .store import Target
 
 
 def fixed(target):
-	"""変更コマンドで触れない項目。識別名は rename で変える。"""
+	"""変更コマンドで触れない項目。ID は rename で変える。"""
 	return "type", "formatVersion", target.key
 
 
@@ -41,7 +41,7 @@ def differences(old, new, path=()):
 	if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
 		return [d for i, (a, b) in enumerate(zip(old, new)) for d in differences(a, b, (*path, str(i)))]
 	if isinstance(old, list) and isinstance(new, list) and all(isinstance(v, dict) and "id" in v for v in (*old, *new)):
-		# 識別名のあるものの一覧は、増えたものと減ったものだけを示す
+		# ID のあるものの一覧は、増えたものと減ったものだけを示す
 		a, b = ({v["id"]: v for v in items} for items in (old, new))
 		if len(a) == len(old) and len(b) == len(new) and [k for k in a if k in b] == [k for k in b if k in a]:
 			return differences(a, b, path)

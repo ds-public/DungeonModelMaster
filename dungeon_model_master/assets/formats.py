@@ -29,7 +29,7 @@ def record(fields, doc=""):
 
 
 def asset(type_name, fields, key="name", described=True):
-	"""key は、ファイル名と同じ識別名を書く項目。described でなければ、description を持たない。"""
+	"""key は、ファイル名と同じ ID を書く項目。described でなければ、description を持たない。"""
 	return Record({
 		"type": Choice([type_name]),
 		"formatVersion": Choice([VERSION]),
@@ -39,11 +39,11 @@ def asset(type_name, fields, key="name", described=True):
 	})
 
 
-# マップエディタの一覧に出す、テクスチャ、パーツ、パーティクルの名前とメモ。空なら書き出さず、一覧には id を出す
+# マップエディタの一覧に出す、テクスチャ、パーツ、パーティクルの名前と説明。空なら書き出さず、一覧には id を出す
 NAME_LIMIT, MEMO_LIMIT = 64, 1000
 LABELS = {
-	"name": Text("", "表示用の名前。マップエディタの一覧に出す。空なら id を出す", NAME_LIMIT, True),
-	"memo": Text("", "メモ。マップエディタの一覧で、名前にマウスを重ねたときに出す", MEMO_LIMIT),
+	"name": Text("", "表示用の名前。マップエディタの一覧に出す。空なら ID を出す", NAME_LIMIT, True),
+	"memo": Text("", "説明。マップエディタの一覧で、名前にマウスを重ねたときに出す", MEMO_LIMIT),
 }
 
 
@@ -134,7 +134,7 @@ SCREEN = {
 ENVIRONMENTS = 16
 ENVIRONMENT = Record({
 	"id": Name(doc="マップのデータから参照する名前。変えると、作成済みのマップが見つけられなくなる"),
-	"name": Text("", "表示用の名前。空なら id を出す", NAME_LIMIT, True),
+	"name": Text("", "表示用の名前。空なら ID を出す", NAME_LIMIT, True),
 	"memo": Text("", "説明。マップエディタの一覧で、マウスを重ねたときに出す", MEMO_LIMIT),
 	"time": Choice(daytime.CHOICES, "custom", "時間帯。custom は、下の値をそのまま使う。clock は、ゲームの時刻に従う。ほかは、その時間帯の決まった値を重ねる"),
 	**AIR,
@@ -147,7 +147,7 @@ FIRST = [{"id": "base", "name": "基本"}]
 # {id}.set.json の一覧で、セットに含めるかを決める種類。質感（styles）は、使うテクスチャに付いてくるため、一覧に書かない
 LISTED = ("textures", "parts", "animations", "particles")
 SET = asset("dungeonSet", {
-	"name": Text("", "表示用の名前。画面でセットを選ぶ一覧に出す。空なら id を出す", NAME_LIMIT, True),
+	"name": Text("", "表示用の名前。画面でセットを選ぶ一覧に出す。空なら ID を出す", NAME_LIMIT, True),
 	"memo": Text("", "セットの説明。画面で、マウスを重ねたときに出す", MEMO_LIMIT, True),
 	"assets": record({k: Sequence(Name(ref=k), 0, 4096, []) for k in LISTED}, "セットが参照しているもの。ここにないファイルは、フォルダにあっても使わない。dmm の new、delete、rename、import、include、exclude が書き換える。項目ごとなければ、フォルダにあるすべてを使う"),
 	"cell": record({
@@ -426,8 +426,8 @@ PART = asset("dungeonPart", {
 	"surface": number(OMIT, 0, 2, "境界から壁の表面までの距離（m）。壁と扉付き壁だけに指定できる。省略時は shape の inset"),
 	"lights": LIGHTS,
 	"mounts": Sequence(Record({
-		"id": Name(doc="識別名。マップのデータから参照する"),
-		"name": Text("", "表示用の名前。マップエディタの「取り付け位置」に出す。空なら id を出す", NAME_LIMIT, True),
+		"id": Name(doc="ID。マップのデータから参照する"),
+		"name": Text("", "表示用の名前。マップエディタの「取り付け位置」に出す。空なら ID を出す", NAME_LIMIT, True),
 		"memo": Text("", "説明。マップエディタで、名前にマウスを重ねたときに出す", MEMO_LIMIT),
 		"position": vector(3, default=[0, 0, 0]),
 	}), 0, 16, [], "ほかの置物を取り付ける位置。例: 松明の火の付け根"),

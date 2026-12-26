@@ -40,7 +40,7 @@ def default():
 
 
 def find(items, id):
-	"""識別名の番号。"""
+	"""ID の番号。"""
 	for i, item in enumerate(items):
 		if item["id"] == id:
 			return i
@@ -48,7 +48,7 @@ def find(items, id):
 
 
 def pick(items, id=None):
-	"""識別名の環境。指定がないか、見つからなければ、先頭のもの。"""
+	"""ID の環境。指定がないか、見つからなければ、先頭のもの。"""
 	return next((v for v in items if v["id"] == id), items[0])
 
 
@@ -111,7 +111,7 @@ def put(item, assignments):
 
 
 def free(items, text):
-	"""一覧にない識別名。"""
+	"""一覧にない ID。"""
 	found, n = text, 2
 	while any(v["id"] == found for v in items):
 		found, n = f"{text[:58]}_{n}", n + 1

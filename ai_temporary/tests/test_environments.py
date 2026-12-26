@@ -10,8 +10,9 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QInputDialog, QMessageBox  # noqa: E402
+from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtGui import QWheelEvent  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QFormLayout, QInputDialog, QMessageBox, QSpinBox  # noqa: E402
 
 from dungeon_kit import catalog, daytime  # noqa: E402
 from dungeon_model_master import preview  # noqa: E402
@@ -19,9 +20,10 @@ from dungeon_model_master.assets import environments, formats, jsonio  # noqa: E
 from dungeon_model_master.assets.editing import differences  # noqa: E402
 from dungeon_model_master.assets.store import Target, check  # noqa: E402
 from dungeon_model_master.errors import ToolError  # noqa: E402
-from dungeon_model_master.gui import environments as pages, tips  # noqa: E402
+from dungeon_model_master.gui import environments as pages, sets, tips  # noqa: E402
 
 from test_dungeon import needs_gpu  # noqa: E402
+from conftest import PROJECT, SAMPLE  # noqa: E402
 from test_gui import S, app, gui  # noqa: E402, F401
 from test_shape import ready  # noqa: E402, F401
 
@@ -269,3 +271,70 @@ def test_layers(gui, monkeypatch):  # noqa: F811
 	assert preview.check_view(s.view, "x")
 	p.backs["sky.layers"][0].click()
 	assert s.dressed()["sky"]["layers"] == []
+
+
+@needs_gpu
+def test_names(gui, ready):  # noqa: F811
+	"""降らせる絵と背景の絵は名前で示し、TIPS に識別名とメモを出す。名前を変えると、すぐに反映する。"""
+	s, p = gui.session, gui.lights
+	row = next(i for i in range(p.falling.count()) if p.falling.item(i).data(pages.ROLE) == "snow")
+	item = p.falling.item(row)
+	assert item.text() == "雪" and item.toolTip().splitlines()[0] == "ID: snow" and len(item.toolTip().splitlines()) == 2
+	note = item.toolTip()
+	p.put("sky.layers", [{"texture": "snow", "bottom": 0, "top": 9}])
+	p.commit()
+	assert p.layers.items.item(0).text().startswith("雪　") and p.layers.items.item(0).toolTip() == note
+	box = pages.LayerDialog(gui, s.dressed()["sky"]["layers"][0], pages.pictures(s, "backdrops")).fields["texture"]
+	at = box.findData("snow")
+	assert box.itemText(at) == "雪" and box.itemData(at, Qt.ItemDataRole.ToolTipRole) == note
+	s.relabel(Target(S, "textures", "snow"), name="粉雪", memo="")
+	assert p.falling.item(row).text() == "粉雪" and p.falling.item(row).toolTip() == "ID: snow"
+
+
+def test_sample_names():
+	"""見本のテクスチャには、すべて名前があり、セットの中で重ならない。"""
+	for folder in sorted((SAMPLE / "assets").glob("*/textures")):
+		names = [jsonio.load(f).get("name") for f in folder.glob("*.texture.json")]
+		assert names and all(names) and len(set(names)) == len(names), folder
+
+
+@needs_gpu
+def test_wheel_needs_focus(gui):  # noqa: F811
+	"""外観設定と「環境」の入力欄は、フォーカスがある間だけホイールで変わる。"""
+	gui.tabs.setCurrentIndex(1)
+	gui.assets.kind.setCurrentIndex(gui.assets.kind.findData("parts"))
+	gui.assets.groups.buttons["環境"].click()
+	for panel in (gui.maps, gui.lights):
+		assert panel.isVisible()
+		boxes = [w for kind in (QSpinBox, QDoubleSpinBox, QComboBox) for w in panel.findChildren(kind)]
+		assert len(boxes) > 8
+		for w in boxes:
+			value = w.currentIndex if isinstance(w, QComboBox) else w.value
+			w.clearFocus()
+			before, at = value(), QPointF(5, 5)
+			event = QWheelEvent(at, w.mapToGlobal(at), QPoint(), QPoint(0, -120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+			QApplication.sendEvent(w, event)
+			assert value() == before and w.focusPolicy() == Qt.FocusPolicy.StrongFocus
+	box = gui.lights.loaders["fog.end"][0]
+	box.setFocus()
+	before = box.value()
+	QApplication.sendEvent(box, QWheelEvent(at, box.mapToGlobal(at), QPoint(), QPoint(0, 120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+	assert box.value() > before
+
+
+@needs_gpu
+def test_labels_in_order(gui):  # noqa: F811
+	"""ID、名前、説明は、この順と表記で並べる。左下には、セットの名前を示し、なければ ID を示す。"""
+	s = gui.session
+	def labels(form):
+		return [w.widget().text() for i in range(form.rowCount()) if (w := form.itemAt(i, QFormLayout.ItemRole.LabelRole))]
+	wanted = ["ID", "名前", "説明"]
+	assert labels(gui.lights.id.parentWidget().layout()) == wanted and labels(gui.properties.labels.layout()) == wanted
+	dialog = sets.SetDialog(gui, s.store, S)
+	assert labels(dialog.layout()) == wanted
+	assert gui.info.text().startswith("石の遺跡  |  ") and gui.told
+	assert s.relabel(Target(S), name="新しい名前") and gui.info.text().startswith("新しい名前  |  ")
+	assert s.relabel(Target(S), name="") and gui.info.text().startswith(f"{S}  |  ")
+	# 画面に出る文に、以前の表記が残っていない
+	for path in (PROJECT / "dungeon_model_master/gui").glob("*.py"):
+		assert not [w for w in ("識別名", "識別子", "メモ") if w in path.read_text(encoding="utf-8")], path.name

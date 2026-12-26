@@ -21,7 +21,7 @@ from ..system_folder import temporary
 POLL = 400
 SAVE_DELAY = 500
 BACKUPS, BACKUP = (0, 5, 10, 30, 60), 10		# 未保存の変更のバックアップを残す間隔（分）の選択肢と、既定。0 は残さない
-LABELED = ("textures", "parts", "particles")		# 表示用の名前とメモを持つ種類
+LABELED = ("textures", "parts", "particles")		# 表示用の名前と説明を持つ種類
 
 
 class Comparison:
@@ -52,7 +52,7 @@ class Session(QObject):
 	workChanged = Signal(dict)
 	asked = Signal()				# AI が作業を始めようとして、答えを待っている
 	saved = Signal()				# 未保存の変更の有無が変わった
-	relabeled = Signal(str)			# 名前、メモ、プロパティのどれかを変えた対象
+	relabeled = Signal(str)			# 名前、説明、プロパティのどれかを変えた対象
 	amended = Signal(str)			# 表示を描き直す必要のある、プロパティを変えた対象
 	aired = Signal()				# 環境の内容か並びを変えた
 	comparisonChanged = Signal()
@@ -159,8 +159,16 @@ class Session(QObject):
 			self.folder.cleanup()
 		self.store, self.folder, self.pending, self.text = self.disk, None, {}, ""
 
+	def set_title(self):
+		"""開いているセットの表示用の名前。なければ ID。セットを開いていなければ、空。"""
+		name = self.view["set"]
+		try:
+			return self.store.load(Target(name)).get("name") or name if name else ""
+		except (ToolError, OSError):
+			return name
+
 	def relabel(self, target, **labels):
-		"""表示用の名前とメモを変える。空なら項目を取り除く。変えられたら True。"""
+		"""表示用の名前と説明を変える。空なら項目を取り除く。変えられたら True。"""
 		if self.busy:
 			return False
 		try:
@@ -556,7 +564,7 @@ class Session(QObject):
 		pictures = [images.manifest_path(self.store, target)] if target.kind == "textures" else []
 		read = lambda p: p.read_text(encoding="utf-8") if p.is_file() else ""
 		if target.kind in LABELED:
-			# 名前とメモを変えただけでは、「更新」の印を付けない。識別名の項目名が name だったときの記録とも合うようにする
+			# 名前と説明を変えただけでは、「更新」の印を付けない。ID の項目名が name だったときの記録とも合うようにする
 			try:
 				value = self.store.read(target)
 				if isinstance(value, dict):

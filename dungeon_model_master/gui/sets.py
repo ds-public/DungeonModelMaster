@@ -12,22 +12,22 @@ FILTER = f"パーツなど ({' '.join('*' + formats.KINDS[k][2] for k in formats
 
 
 class SetDialog(QDialog):
-	"""パーツセットの id、名前、メモ。name を渡すと、そのセットの名前とメモだけを変える。"""
+	"""パーツセットの ID、名前、説明。name を渡すと、そのセットの名前と説明だけを変える。"""
 
 	def __init__(self, parent, store, name=None):
 		super().__init__(parent)
 		self.store, self.fixed = store, name is not None
-		self.setWindowTitle("パーツセットの名前とメモを変更" if self.fixed else "パーツセットを追加")
+		self.setWindowTitle("パーツセットの名前と説明を変更" if self.fixed else "パーツセットを追加")
 		self.resize(560, 0)
 		value = store.read(Target(name)) if self.fixed else {}
 		self.id = QLineEdit(name or "", maxLength=64, placeholderText="半角の英小文字、数字、アンダースコア（例: ice_cave）", readOnly=self.fixed)
-		self.name = QLineEdit(value.get("name", ""), maxLength=formats.NAME_LIMIT, placeholderText="日本語も使えます。空なら id を表示します")
+		self.name = QLineEdit(value.get("name", ""), maxLength=formats.NAME_LIMIT, placeholderText="日本語も使えます。空なら ID を表示します")
 		self.memo = QPlainTextEdit(value.get("memo", ""), tabChangesFocus=True, placeholderText="省略できます。一覧で、マウスを重ねると表示します")
 		self.memo.setFixedHeight(96)
 		self.notice = QLabel(wordWrap=True, textFormat=Qt.TextFormat.PlainText)
 		theme.paint(self.notice, "color: {bad};")
 		form = QFormLayout(self)
-		for text, w in (("id", self.id), ("名前", self.name), ("メモ", self.memo)):
+		for text, w in (("ID", self.id), ("名前", self.name), ("説明", self.memo)):
 			form.addRow(text, w)
 		form.addRow(self.notice)
 		buttons = QDialogButtonBox()
@@ -46,16 +46,16 @@ class SetDialog(QDialog):
 		if not self.fixed:
 			name = self.id.text().strip()
 			if not name:
-				return "id を入力してください"
+				return "ID を入力してください"
 			try:
 				check_name(name, name)
 			except ToolError as e:
-				return e.message.replace("名前", "id", 1)
+				return e.message.replace("名前", "ID", 1)
 			for top in (self.store.assets, self.store.root / "output"):
 				if (top / name).exists():
 					return f"同じ名前のフォルダが、すでに {top.name} にあります"
 		length = len(self.memo.toPlainText())
-		return f"メモを {formats.MEMO_LIMIT} 文字以内にしてください（現在 {length} 文字）" if length > formats.MEMO_LIMIT else ""
+		return f"説明を {formats.MEMO_LIMIT} 文字以内にしてください（現在 {length} 文字）" if length > formats.MEMO_LIMIT else ""
 
 	def check(self):
 		text = self.problem()
@@ -63,7 +63,7 @@ class SetDialog(QDialog):
 		self.accept_button.setEnabled(not text)
 
 	def values(self):
-		"""(id, {名前とメモ})。"""
+		"""(id, {名前と説明})。"""
 		return self.id.text().strip(), dict(name=self.name.text().strip(), memo=self.memo.toPlainText().strip())
 
 
@@ -82,7 +82,7 @@ def deletion(store, name):
 	]
 	if odd := editing.strangers(store, name):
 		parts.append("次のファイルは、このツールで作ったものではないため、履歴からも戻せません。必要なら、先に別の場所へ移してください。\n" + _some(odd))
-	return f"パーツセット「{title or name}」（id: {name}）を削除しますか？", "\n\n".join(parts)
+	return f"パーツセット「{title or name}」（ID: {name}）を削除しますか？", "\n\n".join(parts)
 
 
 def sort_out(store, set_name, paths):

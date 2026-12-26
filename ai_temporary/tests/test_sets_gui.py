@@ -137,7 +137,7 @@ def test_menus(gui, picked):  # noqa: F811
 	gui.assets.items.scrollToItem(item)
 	gui.assets._menu(gui.assets.items.visualItemRect(item).center())
 	menus = gui.assets.findChildren(QMenu)
-	assert ["パーツセットを追加…", "名前とメモを変更…", "パーツセットを削除…"] in [[a.text() for a in m.actions()] for m in menus]
+	assert ["パーツセットを追加…", "名前と説明を変更…", "パーツセットを削除…"] in [[a.text() for a in m.actions()] for m in menus]
 	assert any("パーツセットから除外" in [a.text() for a in m.actions()] for m in menus)
 	assert [a.text() for m in menus for a in m.actions() if not a.isSeparator() and not tips.action_message(a)] == []
 	for m in menus:

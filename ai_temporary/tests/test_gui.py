@@ -389,19 +389,19 @@ def test_assignment_shows_names(gui, ready):
 	s, maps, tip = gui.session, gui.maps, Qt.ItemDataRole.ToolTipRole
 	s.poll()
 	for name in ("door_double", "portcullis"):
-		assert s.relabel(parse_target(f"{S}/parts/{name}"), name="同じ扉", memo=f"{name} のメモ")
+		assert s.relabel(parse_target(f"{S}/parts/{name}"), name="同じ扉", memo=f"{name} の説明")
 	assert s.relabel(parse_target(f"{S}/parts/chest"), name="", memo="")
 	door = maps.combos["door"]
-	assert door.itemText(0) == "初期値（同じ扉）" and door.itemData(0, tip) == "id: door_double\ndoor_double のメモ"
+	assert door.itemText(0) == "初期値（同じ扉）" and door.itemData(0, tip) == "ID: door_double\ndoor_double の説明"
 	at = door.findData("portcullis")
-	assert door.itemText(at) == "同じ扉" and door.itemData(at, tip) == "id: portcullis\nportcullis のメモ"
+	assert door.itemText(at) == "同じ扉" and door.itemData(at, tip) == "ID: portcullis\nportcullis の説明"
 	door.setCurrentIndex(at)
 	door.activated.emit(at)
-	assert s.view["use"]["door"] == "portcullis" and door.currentData() == "portcullis" and "id: portcullis" in door.toolTip()
+	assert s.view["use"]["door"] == "portcullis" and door.currentData() == "portcullis" and "ID: portcullis" in door.toolTip()
 	assert maps.combos["fire"].itemText(0) == "初期値（松明の炎）"
-	assert maps.rates["wall_brick"][0].text() == "苔むしたレンガの壁" and "id: wall_brick" in maps.rates["wall_brick"][0].toolTip()
+	assert maps.rates["wall_brick"][0].text() == "苔むしたレンガの壁" and "ID: wall_brick" in maps.rates["wall_brick"][0].toolTip()
 	chest = next(i for i in (maps.objects.item(k) for k in range(maps.objects.count())) if i.data(Qt.ItemDataRole.UserRole) == "chest")
-	assert chest.text() == "chest" and chest.toolTip() == "id: chest"
+	assert chest.text() == "chest" and chest.toolTip() == "ID: chest"
 	barrel = maps.objects.item(0)
 	assert barrel.text() == "樽"
 	barrel.setCheckState(Qt.CheckState.Unchecked if barrel.checkState() == Qt.CheckState.Checked else Qt.CheckState.Checked)
@@ -505,13 +505,13 @@ def test_part_groups(gui):
 	items, tabs = gui.assets, gui.assets.groups
 	def shown():
 		return {i.text().split()[0] for i in items._each() if not i.isHidden()}
-	assert list(tabs.buttons) == ["すべて", "壁", "床", "天井", "柱", "階段", "置物"] and not tabs.isVisible()
+	assert list(tabs.buttons) == ["すべて", "壁", "床", "天井", "柱", "階段", "置物", "環境"] and not tabs.isVisible()
 	assert sorted(k for text, kinds in panels.GROUPS.items() if text != "すべて" for k in kinds) == sorted(panels.formats.PART_KINDS)
 	items.kind.setCurrentIndex(items.kind.findData("parts"))
 	every = shown()
 	assert tabs.isVisible() and tabs.buttons["すべて"].isChecked()
 	found = {}
-	for text in list(tabs.buttons)[1:]:
+	for text in list(tabs.buttons)[1:-1]:
 		tabs.buttons[text].click()
 		found[text] = shown()
 	assert set().union(*found.values()) == every and sum(map(len, found.values())) == len(every) and all(found.values())
@@ -526,6 +526,19 @@ def test_part_groups(gui):
 	items.kind.setCurrentIndex(items.kind.findData("parts"))
 	items.reload()
 	assert tabs.isVisible() and shown() == found["柱"]
+	# 「環境」では、検索と一覧の代わりに、環境の画面を出す
+	tabs.buttons["環境"].click()
+	QTest.qWait(20)
+	assert gui.lights.width() <= items.environments.viewport().width()
+	assert gui.lights.isVisible() and not any(w.isVisible() for w in (items.search, items.items, items.join, items.see, items.guide))
+	items.reload()
+	assert gui.lights.isVisible() and not items.items.isVisible()
+	items.kind.setCurrentIndex(items.kind.findData("textures"))
+	assert not gui.lights.isVisible() and items.items.isVisible() and items.search.isVisible() and items.join.isVisible() and len(shown()) > 2
+	items.kind.setCurrentIndex(items.kind.findData("parts"))
+	assert gui.lights.isVisible()
+	tabs.buttons["柱"].click()
+	assert not gui.lights.isVisible() and shown() == found["柱"]
 	# 狭いと折り返し、広いと 1 行になる
 	flow = tabs.layout()
 	wide = sum(b.sizeHint().width() for b in tabs.buttons.values())
@@ -655,7 +668,7 @@ def test_starts_covered(ready, store, app):
 
 def test_settings_only_beside_preview(gui):
 	"""右の領域は、プレビュー表示のときだけ出す。隠す設定と幅は、行き来しても保つ。"""
-	assert [gui.settings.tabText(i) for i in range(gui.settings.count())] == ["外観設定", "環境設定"]
+	assert gui.settings.widget() is gui.maps
 	gui.tabs.setCurrentIndex(1)
 	QTest.qWait(20)
 	width = gui.settings.width()

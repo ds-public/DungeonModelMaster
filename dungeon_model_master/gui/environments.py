@@ -1,17 +1,18 @@
-"""環境設定。パーツセットの環境（光、フォグ、空、色味、画面の演出）の一覧と、選んだ環境の編集。
+"""「環境」の画面。パーツセットの環境（光、フォグ、空、色味、画面の演出）の一覧と、選んだ環境の編集。
 
 マップエディタ（DungeonFloorMaster）では、ここで作った環境を選んで使う。変更は、保存するまでファイルに書かない。
 """
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
-	QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QWidget,
+	QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QWidget,
 )
 
 from ..assets import environments, formats
 from ..assets.store import Target
 from ..errors import ToolError
 from . import tips
+from .fields import Choice, Decimal, Whole
 from .panels import TIMES, ColorButton, Form
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -21,7 +22,7 @@ KINDS = {"custom": "カスタム（下の設定のまま）", "clock": "ゲー�
 
 
 def pictures(session, first, used=()):
-	"""選べるテクスチャの (識別名, 表示用の名前)。first の種類を先に並べる。使っているものは、見つからなくても並べる。"""
+	"""選べるテクスチャの (ID, 表示用の名前, マウスを重ねると出す ID と説明)。first の種類を先に並べる。使っているものは、見つからなくても並べる。"""
 	name, store = session.view["set"], session.store
 	if not name:
 		return []
@@ -31,9 +32,10 @@ def pictures(session, first, used=()):
 	for one in order:
 		target = Target(name, "textures", one)
 		try:
-			out.append((one, store.load(target).get("name") or one))
+			value = store.load(target)
 		except (ToolError, OSError):
-			out.append((one, one))
+			value = {}
+		out.append((one, value.get("name") or one, "\n".join(filter(None, (f"ID: {one}", value.get("memo"))))))
 	return out
 
 
@@ -47,10 +49,10 @@ class LayerDialog(QDialog):
 		self.setWindowTitle("背景の絵")
 		self.values = dict(layer)
 		form, self.fields = QFormLayout(self), {}
-		texture = QComboBox()
-		for one, title in names:
+		texture = Choice()
+		for one, title, note in names:
 			texture.addItem(title, one)
-			texture.setItemData(texture.count() - 1, f"id: {one}", Qt.ItemDataRole.ToolTipRole)
+			texture.setItemData(texture.count() - 1, note, Qt.ItemDataRole.ToolTipRole)
 		texture.setCurrentIndex(max(0, texture.findData(layer.get("texture"))))
 		self.values["texture"] = texture.currentData()
 		texture.activated.connect(lambda _: self._put("texture", texture.currentData()))
@@ -63,7 +65,7 @@ class LayerDialog(QDialog):
 				w.changed.connect(lambda v, w=w, key=key: (w.set(v), self._put(key, v)))
 			else:
 				whole = field.integer
-				w = (QSpinBox if whole else QDoubleSpinBox)(minimum=field.low, maximum=field.high)
+				w = (Whole if whole else Decimal)(minimum=field.low, maximum=field.high)
 				if not whole:
 					w.setSingleStep(0.05 if key == "haze" else 1)
 				w.setValue(layer.get(key, field.default))
@@ -110,11 +112,12 @@ class LayerList(QWidget):
 
 	def show_layers(self, layers):
 		row, self.layers = self.items.currentRow(), list(layers)
-		titles = dict(pictures(self.session, "backdrops")) if layers else {}
+		found = {one: (title, note) for one, title, note in pictures(self.session, "backdrops", [v["texture"] for v in layers])} if layers else {}
 		self.items.clear()
 		for layer in map(formats.PICTURE.fill, self.layers):
-			item = QListWidgetItem(f"{titles.get(layer['texture'], layer['texture'])}　{layer['bottom']}～{layer['top']} {'度' if layer['far'] else 'm'}")
-			item.setToolTip(f"id: {layer['texture']}")
+			title, note = found[layer["texture"]]
+			item = QListWidgetItem(f"{title}　{layer['bottom']}～{layer['top']} {'度' if layer['far'] else 'm'}")
+			item.setToolTip(note)
 			self.items.addItem(item)
 		self.items.setCurrentRow(min(max(0, row), len(self.layers) - 1))
 
@@ -175,13 +178,20 @@ class EnvironmentPanel(Form):
 				tips.put(button, tips.RESTORE)
 		session.aired.connect(self.load)
 		session.reloaded.connect(self.load)
+		session.relabeled.connect(lambda _: self.load())
 		self.load()
 
 	# ---- 欄を並べる ----
 
+	def section(self, title):
+		"""左の狭い領域に収まるよう、長いラベルは、欄の上に置く。"""
+		group = super().section(title)
+		self.rows.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+		return group
+
 	def _header(self):
 		self.section("環境の一覧")
-		self.chooser = QComboBox(sizeAdjustPolicy=QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon, minimumContentsLength=8)
+		self.chooser = Choice(sizeAdjustPolicy=Choice.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon, minimumContentsLength=8)
 		self.chooser.activated.connect(lambda _: self._choose())
 		self.rows.addRow(self.chooser)
 		self.buttons = {}
@@ -189,19 +199,20 @@ class EnvironmentPanel(Form):
 			line = QHBoxLayout()
 			for text, run in group:
 				self.buttons[text] = QPushButton(text, clicked=lambda _=False, run=run: run())
+				self.buttons[text].setMinimumWidth(40)
 				line.addWidget(self.buttons[text])
 			self.rows.addRow(line)
 		self.name, self.id = QLineEdit(maxLength=formats.NAME_LIMIT), QLineEdit(maxLength=64)
 		self.memo = QPlainTextEdit()
 		self.memo.setFixedHeight(52)
 		self.memo.setTabChangesFocus(True)
-		for key, label, w in (("name", "名前", self.name), ("id", "識別名", self.id)):
+		for key, label, w in (("id", "ID", self.id), ("name", "名前", self.name)):
 			self.rows.addRow(label, w)
 			w.editingFinished.connect(lambda key=key, w=w: self._text(key, w.text().strip()))
 		self.rows.addRow("説明", self.memo)
 		self.memo.textChanged.connect(lambda: self._text("memo", self.memo.toPlainText()))
 		self.section("時間帯")
-		self.time, self.part = QComboBox(), QComboBox()
+		self.time, self.part = Choice(), Choice()
 		for key, text in KINDS.items():
 			self.time.addItem(text, key)
 		self.time.activated.connect(lambda _: (self._wait("time", self.time.currentData()), self.commit()))
@@ -266,7 +277,7 @@ class EnvironmentPanel(Form):
 		self.integer("screen.density", "見える数", 1, 300)
 		self.sizes = []
 		for i, label in enumerate(("奥の大きさ", "手前の大きさ")):
-			w = QDoubleSpinBox(minimum=0.001, maximum=0.5, singleStep=0.005, decimals=3, keyboardTracking=False)
+			w = Decimal(minimum=0.001, maximum=0.5, singleStep=0.005, decimals=3, keyboardTracking=False)
 			w.valueChanged.connect(lambda v, i=i: self._size(i, round(v, 3)))
 			self._row("screen.size", label, w)
 			tips.put(w, tips.VALUES["screen.size"][i])
@@ -326,7 +337,7 @@ class EnvironmentPanel(Form):
 		self.chooser.clear()
 		for item in items:
 			self.chooser.addItem(item.get("name") or item["id"], item["id"])
-			self.chooser.setItemData(self.chooser.count() - 1, "\n".join(filter(None, (f"id: {item['id']}", item.get("memo")))), Qt.ItemDataRole.ToolTipRole)
+			self.chooser.setItemData(self.chooser.count() - 1, "\n".join(filter(None, (f"ID: {item['id']}", item.get("memo")))), Qt.ItemDataRole.ToolTipRole)
 		self.chooser.setCurrentIndex(index)
 		for key, w in (("name", self.name), ("id", self.id)):
 			w.setText(value[key])
@@ -370,10 +381,10 @@ class EnvironmentPanel(Form):
 		used = self.shown["screen"]["texture"]
 		self.fall.setChecked(on)
 		self.falling.clear()
-		for one, title in pictures(self.session, "overlays", used):
+		for one, title, note in pictures(self.session, "overlays", used):
 			item = QListWidgetItem(title)
 			item.setData(ROLE, one)
-			item.setToolTip(f"id: {one}")
+			item.setToolTip(note)
 			item.setCheckState(Qt.CheckState.Checked if one in used else Qt.CheckState.Unchecked)
 			self.falling.addItem(item)
 
@@ -469,7 +480,7 @@ class EnvironmentPanel(Form):
 			self._append(source, name)
 
 	def _append(self, source, name):
-		"""識別名は仮に付け、後から変えられるようにする。"""
+		"""ID は仮に付け、後から変えられるようにする。"""
 		self.session.change_airs(lambda items: environments.add(items, {"id": environments.free(items, f"environment_{len(items) + 1}"), "name": name, **source}), lambda items: len(items) - 1)
 
 	def remove(self):

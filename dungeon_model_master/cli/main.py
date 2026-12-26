@@ -84,7 +84,7 @@ def build_parser():
 
 	add_environment("list", run_environment_list, "既定値を補った一覧", False)
 	p = add_environment("add", run_environment_add, "環境を加える")
-	p.add_argument("id", nargs="?", help="識別名。--file のときは省く")
+	p.add_argument("id", nargs="?", help="ID。--file のときは省く")
 	p.add_argument("items", nargs="*", metavar="項目=値", help="例: name=広間 fog.end=20 times.night.fog.end=12")
 	p.add_argument("--from", dest="source", metavar="id", help="複製する環境")
 	p.add_argument("--file", help="環境の配列を書いた JSON。- で標準入力。まとめて加える")
