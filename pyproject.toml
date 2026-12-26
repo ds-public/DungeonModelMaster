@@ -5,5 +5,5 @@ description = "迷宮パーツの 3D モデルとテクスチャを作成する�
 requires-python = ">=3.15"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["src", "packages/dungeon_kit"]
+testpaths = ["ai_temporary/tests"]
+pythonpath = [".", "packages/dungeon_kit"]

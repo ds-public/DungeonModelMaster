@@ -1,0 +1,329 @@
+"""部品の説明（TIPS）を、マウスを重ねた瞬間に示す。
+
+Qt 標準のツールチップは表示が遅れ、下の部品への操作も受け止める。そのため、マウスを妨げない専用の表示を使う。
+仕組みは DungeonFloorMaster と同じで、説明の文は、このファイルに置く。
+"""
+
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QAbstractButton, QAbstractItemView, QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox, QGroupBox, QLabel, QLineEdit, QPlainTextEdit, QScrollBar, QSplitterHandle, QTabBar, QWidget
+from shiboken6 import isValid
+
+SHOW_TIME, GAP = 12000, 3
+CONTROLS = (QAbstractButton, QComboBox, QLineEdit, QAbstractSpinBox, QAbstractSlider)
+# 部品の一部だけが説明の対象になるもの
+PARTS = (QTabBar, QGroupBox, QSplitterHandle)
+HIDING = {QEvent.Type.Leave, QEvent.Type.Hide, QEvent.Type.MouseButtonPress, QEvent.Type.Wheel, QEvent.Type.KeyPress}
+CHANGING = {QEvent.Type.ToolTipChange, QEvent.Type.EnabledChange}
+MOVING = {QEvent.Type.Enter, QEvent.Type.HoverMove, QEvent.Type.MouseMove}
+
+# 説明の文。(説明, 使えないときの理由) とも書ける
+SWITCH = "この説明の表示を切り替える"
+MENUS = {
+	"ファイル": "プロジェクトの選択、変更の保存と破棄", "プロジェクトを開く…": "最近開いたプロジェクトから選ぶ。新しく作ることもできる", "保存": "履歴から戻した内容と、名前とメモの変更を、ファイルに保存する", "未保存の変更を破棄…": "最後に保存した内容に戻す",
+	"バックアップ間隔": "保存していない変更を、異常終了に備えて残す間隔", "無し": "バックアップを残さない。プロジェクトを開いた直後に、バックアップを読み込むかも尋ねない",
+	**{f"{minutes} 分": f"保存していない変更があれば、{minutes} 分ごとに残す" for minutes in (5, 10, 30, 60)},
+	"表示": "画面の配色と、説明の表示", "ライトモード": "明るい配色にする", "ダークモード": "暗い配色にする", "TIPS を表示": SWITCH,
+}
+START = {
+	"新規にプロジェクトを作成する": "フォルダを作る場所を選び、プロジェクトの名前を決める",
+	"リストに無い既存のプロジェクトフォルダを選ぶ": "プロジェクトのフォルダの中の *.dmm.json を選ぶ。開いたものは、次からリストに出る",
+	"最後に開いたプロジェクトを自動で開く": "次の起動から、この画面を出さずに開く。この画面は「ファイル」の「プロジェクトを開く」でも出せる",
+	"開く": ("選んだプロジェクトを開く（Enter）", "開けるプロジェクトを選んでいない"), "キャンセル": "何も変えずに閉じる（Esc）",
+	"設定する": ("名前と説明を、直ちに保存する", "入力した内容に、使えないものがある"),
+	"プロジェクト作成": ("フォルダと管理ファイルを作り、開く", "入力した内容に、使えないものがある"),
+}
+START_LIST = "最近開いたプロジェクト。ダブルクリックで開く。右クリックで、名前の設定やリストからの削除をする"
+START_MORE = "このプロジェクトのメニューを開く。右クリックでも開ける"
+PROJECT_FIELDS = {"name": "表示する名前。日本語も使える", "memo": "プロジェクトの説明。リストでマウスを重ねると表示する"}
+NEW_FIELDS = {"folder": "作るフォルダの名前"}
+BORDER = "ドラッグで幅を変える"
+TABS = ("選んだパーツやテクスチャを、1 つずつ確認する", "パーツを並べた迷宮の中を歩いて確認する")
+PAGES = ("確認用マップ、パーツの割り当て、並べ方、視点を変える", "光源、時間帯、フォグ、空、色味を変える", "AI の作業の一覧。変更前との比較と、前の状態への復元ができる")
+WINDOW = {
+	"一覧": "左の一覧を表示する、隠す", "設定": "右の設定を表示する、隠す", "比較を終える": "変更前と並べるのをやめて、今の状態だけを表示する",
+	"瞬時に動く": "移動と旋回の途中の動きを省く",
+	"強制解除": "AI の作業中の表示を解除する。AI が止まっているときに使う", "解除する": "表示を解除して、操作できるようにする。AI の作業が続いていれば、次の変更で止まる", "やめる": "解除せずに、AI の作業が終わるのを待つ",
+}
+ASSETS = {
+	"sets": "表示するパーツセット", "kind": "一覧に表示する種類", "search": "名前、説明、メモのどれかに、入力した言葉を含むものだけを表示する。空白で区切ると、すべてを含むものに絞る",
+	"items": "選ぶと、アセット表示に出す。パーツは、右クリックから迷宮で使える",
+}
+CLEAR = "検索の言葉を消す"
+SEE = {"「更新」の印をすべて消す": "一覧に見えているものを、すべて確認済みにする。絞り込みで隠れているものの印は残す"}
+ASSET_MENU = {"迷宮で使う": "同じ種類の枠に割り当てて、プレビュー表示に切り替える"}
+VIEW = {
+	"法線マップ": "細かな凹凸の陰影を付ける", "格子": "床の高さに、1 m ごとの格子を表示する", "線画": "三角形の分かれ方を線で示す", "くっきり": "テクスチャの画素の形を残す。外すと、なめらかにする",
+	"書き出したモデルを表示": "output フォルダに書き出したモデルを読み直して表示する", "動かす": "流れる絵、炎、草などの動きを再生する、止める", "向きを戻す": "回転、拡大、移動を、はじめの状態に戻す",
+	"2×2 に並べる": "縦横に 2 枚ずつ並べて、継ぎ目を確認する", "大きさを戻す": "拡大と移動を、はじめの状態に戻す",
+}
+LABELS = {
+	"name": "マップエディタ（DungeonFloorMaster）の一覧に出す名前。空なら、薄く示した識別名を出す。識別名は変わらない",
+	"memo": "マップエディタの一覧で、名前にマウスを重ねたときに出す文。改行もできる",
+}
+VIEW_FIELDS = {
+	"layer": "テクスチャの、どの成分を見るか", "variant": "絵柄違いを選ぶ", "play": "アニメーションを再生する、止める", "time": "ドラッグで、アニメーションの時刻を変える",
+	"behavior": "パーティクルの挙動を選ぶ", "shade": "パーティクルの後ろの明るさ。見えにくいときに変える",
+}
+# 表示設定の項目 → 説明
+VALUES = {
+	"time": "カスタム以外では、光、フォグ、空、色味に、その時間帯の値を重ねる",
+	"light.on": "視点に付いて動く光源を点ける", "light.kind": "ポイントは全方向、スポットは前だけを照らす", "light.color": "光源の色", "light.power": "光源の明るさ", "light.range": "光源の光が届く距離",
+	"light.angle": "スポットで照らす広さ。ポイントでは使わない", "light.offset": ("視点から光源までの、右への距離。負で左", "視点から光源までの、上への距離。負で下", "視点から光源までの、前への距離。負で後ろ"),
+	"ambient.color": "光源が届かない所にも当たる光の色", "ambient.power": "光源が届かない所にも当たる光の強さ",
+	"sun.on": "天井のないマスに、太陽か月の光を当てる", "sun.color": "太陽と月の光の色", "sun.power": "太陽と月の光の強さ", "sun.yaw": "光が来る方角", "sun.pitch": "光が来る高さ。0 で地平、90 で真上",
+	"fog.on": "遠くを、フォグの色に溶け込ませる", "fog.color": "遠くが溶け込む色", "fog.start": "フォグが掛かり始める距離", "fog.end": "フォグの色だけになる距離", "fog.reach": "始まる距離と消える距離に、まとめて掛ける倍率",
+	"sky.kind": "天井のないマップで、壁の上に見えるもの", "sky.darkStart": "壁が暗くなり始める高さ。「闇に溶ける」で使う", "sky.darkEnd": "壁が真っ暗になる高さ。「闇に溶ける」で使う",
+	"sky.top": "空の、真上の色", "sky.horizon": "空の、地平の近くの色", "sky.mist": "遠くのものと背景の絵に、フォグの色を重ねる濃さ。「空と背景の絵」で使う", "sky.tint": "背景の絵の色に掛け合わせる色。白で元のまま",
+	"tone.saturation": "画面全体の彩度。1 で元のまま、0 で白黒", "tone.brightness": "画面全体の明るさ。1 で元のまま", "tone.contrast": "画面全体のコントラスト。1 で元のまま", "tone.tint": "画面全体に掛け合わせる色。白で元のまま",
+	"texture.sharp": "迷宮のテクスチャの画素の形を残す。外すと、なめらかにする", "texture.normal": "迷宮のパーツに、細かな凹凸の陰影を付ける",
+	"map": "確認用のマップ。変えると、入口に戻る", "layout.ceiling": "天井を張るか", "layout.tiers": "天井のない所で、壁を積む段数", "layout.doorsOpen": "マップのすべての扉を、開いた状態にする",
+	"layout.pillars": "柱を置く角。必要な角には、どれを選んでも置く", "layout.pillarRatio": "「不規則に混ぜる」で、必要のない角に柱を置く割合", "layout.seed": "不規則な並びを決める番号。同じ番号なら、同じ並びになる", "layout.variants": "壁や床に、絵柄違いのテクスチャを混ぜる",
+	"camera.height": "床から目までの高さ", "camera.back": "マスの中央から、視点を後ろへ下げる距離", "camera.fov": "カメラの縦の画角。大きいほど、広い範囲が小さく見える",
+}
+PRESETS = {"呼び出す": "選んでいる設定に切り替える", "保存": "今の光と空気の設定に、名前を付けて保存する", "削除": "選んでいる設定を削除する", "既定値に戻す": "光と空気の設定を、はじめの値に戻す"}
+PRESET = "保存した設定。選んでから「呼び出す」を押す"
+USE = "{}の枠に使うものを選ぶ。初期値は、パーツセットで決めたもの"
+USE_RESET = {"セットの初期割り当てに戻す": "すべての割り当てを、パーツセットで決めたものに戻す"}
+WALLS = "迷宮に使う壁。複数を選ぶと、割合に従って不規則に混ぜる"
+WALL, RATE = "この壁を使う。最後の 1 つは外せない", "この壁を混ぜる割合。ほかの壁との比で決まる"
+OBJECTS = "迷宮に置くオブジェクト。印を付けたものを使う"
+HISTORY = {
+	"変更前と比べる": ("選んだ作業の前と今を、左右に並べて表示する", "一覧から作業を選ぶと使える"),
+	"この作業の前に戻す": ("選んだ作業と、それより新しい作業を取り消す。押すと、確認の画面を出す。保存するまで、ファイルは変わらない", "一覧から作業を選ぶと使える"),
+}
+HISTORY_LIST = "新しい順の作業の一覧。まだ保存していない変更は「未保存」と示す。比べたい所か、戻したい所を選ぶ"
+
+
+class Tips(QObject):
+	"""すべての画面で共通の説明表示。"""
+
+	enabled = True
+	_shared = None
+
+	def __init__(self, parent):
+		super().__init__(parent)
+		self.target = self.label = self.part = None
+		self.timer = QTimer(self, singleShot=True, interval=SHOW_TIME, timeout=self.hide)
+		QApplication.instance().applicationStateChanged.connect(lambda state: None if state == Qt.ApplicationState.ApplicationActive else self.hide())
+
+	@classmethod
+	def shared(cls):
+		if cls._shared is None or not isValid(cls._shared):
+			cls._shared = cls(QApplication.instance())
+		return cls._shared
+
+	@classmethod
+	def set_enabled(cls, on):
+		cls.enabled = on
+		if not on:
+			cls.shared().hide()
+
+	def eventFilter(self, target, event):
+		kind = event.type()
+		if kind == QEvent.Type.ToolTip:
+			wide = target.parent() if target.property("tipsInner") else target
+			if is_wide(wide):
+				self.show(wide, item_message(wide, event.globalPos()), QRect(event.globalPos(), QSize(1, 16)))
+			# 標準の表示は、どの部品でも使わない
+			return True
+		if isinstance(target, PARTS):
+			if kind in MOVING:
+				self._follow(target, event.position().toPoint())
+			elif kind in HIDING and target is self.target:
+				self.hide()
+		elif kind == QEvent.Type.Enter:
+			if not is_wide(target) and not target.property("tipsInner"):
+				self.show(target, message(target))
+		elif self.target is not None and (target is self.target or target.property("tipsInner") and target.parent() is self.target):
+			if kind in HIDING or kind == QEvent.Type.HoverMove and is_wide(self.target):
+				self.hide()
+			elif kind in CHANGING and target is self.target:
+				self.show(target, message(target))
+		return False
+
+	def _follow(self, target, pos):
+		"""部品の中の、マウスのある部分に合わせる。"""
+		text, rect = part_of(target, pos)
+		if not text:
+			if target is self.target:
+				self.hide()
+		elif (target, text) != (self.target, self.part):
+			self.show(target, text, QRect(target.mapToGlobal(rect.topLeft()), rect.size()))
+			self.part = text if self.target is target else None
+
+	def show(self, target, text, rect=None, side=False):
+		"""rect は、説明を添える画面上の四角。side なら右に、ほかは下に出す。"""
+		self.hide()
+		# ほかのアプリの使用中に出すと、Windows が主画面をダイアログの手前へ移してしまう
+		if not Tips.enabled or not text or not active():
+			return
+		rect = rect or QRect(target.mapToGlobal(QPoint(0, 0)), target.size())
+		label = label_of(target.window())
+		label.setMinimumSize(0, 0)
+		label.setText(text)
+		label.adjustSize()
+		area, size = target.screen().availableGeometry(), label.size()
+		if side:
+			x, y = rect.right() + GAP, rect.top()
+			if x + size.width() > area.right():
+				x = rect.left() - size.width() - GAP
+		else:
+			x, y = rect.left(), rect.bottom() + GAP
+			if y + size.height() > area.bottom():
+				y = rect.top() - size.height() - GAP
+		label.move(max(area.left(), min(x, area.right() - size.width())), max(area.top(), min(y, area.bottom() - size.height())))
+		label.show()
+		label.raise_()
+		self.target, self.label = target, label
+		self.timer.start()
+
+	def hide(self):
+		# ダイアログごと消えた場合は、表示も先に消えている
+		if self.label is not None and isValid(self.label):
+			self.label.hide()
+		self.target = self.label = self.part = None
+		self.timer.stop()
+
+	def hover_menu(self, menu, action):
+		"""メニューの項目の説明を、メニューの横に出す。"""
+		rect = menu.actionGeometry(action)
+		self.show(menu, action_message(action), QRect(menu.mapToGlobal(QPoint(0, rect.y())), QSize(menu.width(), rect.height())), True)
+
+	def hover_bar(self, bar, action):
+		"""メニューを開いていない間だけ、メニューの名前の説明を出す。"""
+		if any(a.menu() and a.menu().isVisible() for a in bar.actions()):
+			return
+		rect = bar.actionGeometry(action)
+		self.show(bar, action_message(action), QRect(bar.mapToGlobal(rect.topLeft()), rect.size()))
+
+
+def active():
+	return QGuiApplication.applicationState() == Qt.ApplicationState.ApplicationActive
+
+
+def is_wide(widget):
+	"""一覧など、重ねてすぐに出すと操作の邪魔になる広い部品。マウスが止まったときに出す。"""
+	return isinstance(widget, (QAbstractScrollArea, QPlainTextEdit))
+
+
+def label_of(window):
+	"""画面ごとの表示。画面と一緒に消えるよう、画面の子にする。"""
+	label = window.findChild(QLabel, "tips", Qt.FindChildOption.FindDirectChildrenOnly)
+	if label is None:
+		kind = Qt.WindowType
+		label = QLabel(window, kind.ToolTip | kind.WindowTransparentForInput | kind.WindowDoesNotAcceptFocus)
+		label.setObjectName("tips")
+		label.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+		label.setTextFormat(Qt.TextFormat.PlainText)
+		label.setStyleSheet("background: #34373C; color: #F0F0F0; border: 1px solid #FFB000; padding: 5px 8px; font-size: 12px; font-weight: normal;")
+	return label
+
+
+def part_of(widget, pos):
+	"""(説明, 部品の中の四角)。"""
+	if isinstance(widget, QTabBar):
+		i = widget.tabAt(pos)
+		return (widget.tabToolTip(i), widget.tabRect(i)) if i >= 0 else ("", QRect())
+	if isinstance(widget, QSplitterHandle):
+		# 境目は長いため、マウスの近くに出す
+		return widget.toolTip(), QRect(pos + QPoint(10, 0), QSize(1, 12))
+	title = QRect(0, 0, widget.width(), widget.fontMetrics().height() + 8)
+	return (message(widget), title) if title.contains(pos) else ("", QRect())
+
+
+def message(widget):
+	"""説明に、入力できる範囲と、使えない理由を、当てはまる場合だけ添える。"""
+	lines = [widget.toolTip()]
+	if not lines[0]:
+		return ""
+	if isinstance(widget, QAbstractSpinBox):
+		lines.append(f"入力できる範囲: {widget.minimum():.10g}～{widget.maximum():.10g}")
+	if not widget.isEnabled():
+		reason = widget.property("tipsReason")
+		if reason:
+			lines.append(f"今は使えません: {reason}")
+	return "\n".join(lines)
+
+
+def item_message(widget, pos):
+	"""一覧では、マウスのある項目そのものの説明を優先する。"""
+	if isinstance(widget, QAbstractItemView):
+		text = widget.indexAt(widget.viewport().mapFromGlobal(pos)).data(Qt.ItemDataRole.ToolTipRole)
+		if text:
+			return text
+	return message(widget)
+
+
+def action_message(action):
+	"""メニューの項目の説明とショートカットキー。説明を付けていない項目は空とする。"""
+	text = action.toolTip()
+	# Qt は、説明がなければ項目名を返す
+	if text == action.text().replace("&", "").removesuffix("…"):
+		return ""
+	if not action.shortcut().isEmpty():
+		text += f"（{action.shortcut().toString()}）"
+	return text
+
+
+def put(widget, entry):
+	"""部品に説明を付ける。"""
+	text, reason = entry if isinstance(entry, tuple) else (entry, "")
+	widget.setToolTip(text)
+	widget.setProperty("tipsReason", reason)
+	watch(widget)
+
+
+def watch(widget):
+	tips = Tips.shared()
+	if isinstance(widget, PARTS):
+		widget.setAttribute(Qt.WidgetAttribute.WA_Hover)
+	widget.installEventFilter(tips)
+	if is_wide(widget):
+		# 一覧の中身へのマウスの操作でも、消せるようにする
+		inner = widget.viewport()
+		inner.setProperty("tipsInner", True)
+		inner.setAttribute(Qt.WidgetAttribute.WA_Hover)
+		inner.installEventFilter(tips)
+
+
+def describe(root, table=None, owner=None, fields=None):
+	"""root の中のボタンに、文字が一致する説明を付ける。fields は、owner の属性の名前 → 説明。"""
+	table = table or {}
+	for button in root.findChildren(QAbstractButton):
+		if button.text() in table:
+			put(button, table[button.text()])
+	for name, entry in (fields or {}).items():
+		put(getattr(owner or root, name), entry)
+
+
+def describe_tabs(bar, texts):
+	for i, text in enumerate(texts):
+		bar.setTabToolTip(i, text)
+	watch(bar)
+
+
+def describe_menu(menu, table=None):
+	"""項目に説明を付け、マウスを重ねた瞬間に示す。"""
+	for action in menu.actions():
+		if (table or {}).get(action.text()):
+			action.setToolTip(table[action.text()])
+		if action.menu():
+			describe_menu(action.menu(), table)
+	tips = Tips.shared()
+	menu.installEventFilter(tips)
+	menu.hovered.connect(lambda action: tips.hover_menu(menu, action))
+	menu.aboutToHide.connect(tips.hide)
+
+
+def missing(root):
+	"""説明のない部品。Qt が内部で作る、名前のない部品は除く。試験で使う。"""
+	found = []
+	for w in root.findChildren(QWidget):
+		if not isinstance(w, CONTROLS) or isinstance(w, QScrollBar) or w.toolTip():
+			continue
+		names = [p.objectName() for p in (w, w.parent()) if p]
+		if any(n.startswith(("qt_", "Scroll")) for n in names) or type(w) is QAbstractButton or isinstance(w.parent(), (QComboBox, QAbstractSpinBox)):
+			continue
+		found.append((type(w).__name__, w.text() if hasattr(w, "text") else "", type(w.parent()).__name__))
+	return found

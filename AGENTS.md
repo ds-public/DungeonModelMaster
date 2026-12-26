@@ -4,9 +4,9 @@
 
 ## 仕様
 
-- [要件定義書](Documents/01-Requirements.md) を正本とする。仕様書は `Documents/` に格納し、一覧は [README](Documents/README.md) に示す。
+- [要件定義書](documents/01-Requirements.md) を正本とする。仕様書は `documents/` に格納し、一覧は [README](documents/README.md) に示す。
 - 要件の状態は「確定」「案」「未決」で区別する。「案」と「未決」は、利用者が承認するまで実装の前提にしない。承認されたら要件定義書の状態を更新する。
-- 技術検証（[記録](Documents/02-TechnicalVerification.md)）と仕様の策定は完了し、初版（I1～I8）を 2026-12-20 に終えた。経過と、その後の変更は [開発記録](Documents/09-DevelopmentLog.md) に残す。使い方は [説明書](Documents/08-Manual.md) に示す。検証用の試作 `Prototype/` は削除した（Git の `a032d3d` に残る）。
+- 技術検証（[記録](documents/02-TechnicalVerification.md)）と仕様の策定は完了し、初版（I1～I8）を 2026-12-20 に終えた。経過と、その後の変更は [開発記録](documents/09-DevelopmentLog.md) に残す。使い方は [説明書](documents/08-Manual.md) に示す。検証用の試作 `Prototype/` は削除した（Git の `a032d3d` に残る）。
 
 ## 守ること
 
@@ -20,7 +20,29 @@
 
 ## 開発
 
-- 準備: `setup.bat dev`。コマンド: `dmm.bat`（例: `./dmm.bat list`）。GUI: `dmm-gui.bat`。
+- 準備: `setup.bat dev`。コマンド: `dmm.bat`（例: `./dmm.bat list`）。GUI: `dmm-gui.bat`（プロジェクトを選ぶ画面で始まる）。`dmm.bat` の対象は、`--root <フォルダ>` で指定しなければツールのフォルダとする。
 - 試験: `.venv/Scripts/python.exe -m pytest -q`。変更したら全件を通す。
 - `assets/` の内容は、ファイルを直接編集せず `dmm` で変更する。
 - 実装は `development` ブランチで行う。`master` への取り込みは、利用者の許可を得てから行う。
+
+## フォルダ構成
+
+DungeonFloorMaster と揃える（確定）。
+
+| フォルダ | 用途 |
+| --- | --- |
+| `ai_temporary/` | 自動試験や検証用のファイルなど、削除してもソフトウェアの動作に影響しない開発用のもの。Git で管理するのは `tests/` と `requirements-dev.txt` だけとする |
+| `documents/` | 要件定義書と仕様書 |
+| `dungeon_model_master/` | ソフトウェアの本体（Python パッケージ）。`src/` を挟まない |
+| `packages/` | DungeonFloorMaster と共有するパッケージ |
+| `unity/` | `dmm unity` が利用先に置く、Unity 用のツールとシェーダーの原本。ソフトウェアの一部とする |
+| `assets/` | 作成したセット |
+
+`.claude/` は PC ごとに用意し、Git で管理しない。
+
+## 情報の保存先
+
+- 原則として、ツールのフォルダの外に、ツールに関わる情報を残さない。レジストリ、利用者のフォルダ（`%APPDATA%`、`%LOCALAPPDATA%`、`%TEMP%` など）、ほかの OS の同様の場所も使わない。ツールのフォルダを消せば、すべて消えるようにする。利用者が場所を選んで作ったファイルは除く。
+- すべてのプロジェクトに共通の個人用の設定と作業用のファイルは、ツールのフォルダ直下の `.system/` に置く。Git で管理しない。
+- ファイルや色を選ぶ画面は、Qt がレジストリに記録を残さないよう、`gui/qt_dialogs.py` の `FileDialog` と `ColorDialog` を使う。
+- 外に保存しなければ動かない機能が必要になったら、実装する前に人間に確認する。
