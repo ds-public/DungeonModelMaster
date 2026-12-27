@@ -10,7 +10,6 @@ from dungeon_kit import animation as motion
 from dungeon_kit.dungeon import DEEP, SIDES, STEP, YAW, Assignment, Grid, Item, Openings, arrange, edge_key, viewpoint
 from dungeon_kit.mesh import placement
 from dungeon_kit.render import LAMPS, Camera, Lamp, Lighting, Look, flowing
-from PIL import Image
 
 from . import trial
 from .assets import environments, formats, jsonio
@@ -288,6 +287,7 @@ class Scene:
 		self.particles, self.sheets, self.backdrops, self.outlines = {}, {}, {}, {}
 		self.room, self.placed = None, ()		# 試し置きの計算に使う壁と柱、置いている (Thing, Item) の一覧
 		self.groups = self.doors = self.key = self.closed = None
+		self.planted = []		# 動かないパーツの、板と揺れる部品。(データ, 行の配列, 材質名 → 画像の名前, 当たる光)
 		self.fallen, self.fall, self.overlay, self.airs, self.last = {}, None, overlay.Overlay(), None, None
 
 	def forget_airs(self):
@@ -336,8 +336,7 @@ class Scene:
 			look = parts.finish(target.format.fill(self.store.load(target)))
 			for s in states:
 				key = f"{name}_{s['variant']}" if s["variant"] else name
-				data = [images.load(self.store, target, s["variant"], layer) for layer in ("color", "normal")]
-				self.textures[key] = [Image.fromarray(images.to_bytes(a)) for a in (data[0], data[1] * 0.5 + 0.5)]
+				self.textures[key] = [images.picture(self.store, target, s["variant"], layer) for layer in ("color", "normal")]
 				self.finishes[key] = look
 				keys.append(key)
 			# 読めなかったときに空の一覧を残すと、次の描画で落ちる
@@ -373,10 +372,6 @@ class Scene:
 			self.warnings.append({"code": "unassigned", "target": self.set_name, "message": f"パーツが割り当てられていない枠があります: {'、'.join(empty)}"})
 		return base["cell"], Assignment([(w["part"], w["weight"]) for w in use["walls"]], *(use.get(k) for k in ("doorWall", "door", "pillar", "openingArch", "floor", "ceiling")), use["objects"],
 			self.part(use["floor"]).get("side") if use.get("floor") else None, *(use.get(k) for k in formats.OPENINGS))
-
-	def _fields(self, name):
-		"""カメラを向く板や、揺れる部品を持つか。"""
-		return any(boards.special(i) for i in self.part(name).get("assembly", ()))
 
 	def _planted(self, name):
 		if name not in self.plants:
@@ -558,15 +553,15 @@ class Scene:
 			for light in self.part(item.part)["lights"]:
 				self.lights.append((item, light, clip, phase, seed))
 			blend = any(self.finishes[n].alpha == "blend" for mesh, _ in pieces for n in self.names(mesh, 0, False).values())
-			(self.moving if id(item) in loose or clip or blend or self._flows(item.part) or self._fields(item.part) else self.static).append((item, clip, phase))
+			(self.moving if id(item) in loose or clip or blend or self._flows(item.part) else self.static).append((item, clip, phase))
 		self.triangles = sum(m.triangles for i, *_ in (*self.static, *self.moving) for m, _ in self._pieces(i.part))
 		self.pictures, self.closed = {}, None
 		self.zones = {p: (_rgb(color, power), _rgb(color, power * 0.8)) for p, (color, power) in place.zones.items()}
 
 	@property
 	def playing(self):
-		"""動き続けるものがあるか。森のように、動かないパーツが 1 つもなければ、groups は空になる。"""
-		return self.groups is not None and bool((self.fall or self.clouds or any(clip or self._flows(item.part) or any("sway" in i for i in self.part(item.part).get("assembly", ())) for item, clip, _ in self.moving) or any("flicker" in light for _, light, *_ in self.lights)))
+		"""動き続けるものがあるか。草木の揺れは、動かないパーツとしてまとめて描いていても、動き続ける。"""
+		return self.groups is not None and bool((self.fall or self.clouds or any(clip or self._flows(item.part) or any("sway" in i for i in self.part(item.part).get("assembly", ())) for item, clip, _ in (*self.static, *self.moving)) or any("flicker" in light for _, light, *_ in self.lights)))
 
 	def _look(self, item):
 		"""置いたものに当たる光を決める (届く点光源の番号, 環境光)。"""
@@ -574,12 +569,20 @@ class Scene:
 		return frozenset(i for i, cells in enumerate(self.reach) if not cells.isdisjoint(item.cells)), zone
 
 	def _light(self, view, closed):
-		"""閉じている扉に合わせて、光の届くマスを求め、動かないパーツを、当たる光ごとにまとめる。"""
+		"""閉じている扉に合わせて、光の届くマスを求め、動かないパーツを、当たる光ごとにまとめる。板と揺れる部品は、同じ形と画像のものを 1 度に描けるよう、行を求めておく。"""
 		grid, variants = MAPS[view["map"]].grid, view["layout"]["variants"]
 		self.reach = [grid.lit(*item.cells[0], light["range"], self.cell["size"], closed) for item, light, *_ in self.lights]
-		groups = {}
+		groups, fields = {}, {}
 		for item, *_ in self.static:
-			groups.setdefault(self._look(item), []).extend((mesh, item.matrix @ m, self.names(mesh, item.pick, variants)) for mesh, m in self._pieces(item.part))
+			look = self._look(item)
+			for node, (mesh, m) in zip(self.part(item.part).get("assembly") or [None], self._pieces(item.part)):
+				names, matrix = self.names(mesh, item.pick, variants), item.matrix @ m
+				if boards.special(node):
+					data, top = self._planted(node["part"])
+					fields.setdefault((id(data), tuple(names.items()), look), (data, names, []))[2].append(boards.row(matrix, node, top))
+				else:
+					groups.setdefault(look, []).append((mesh, matrix, names))
+		self.planted = [(data, np.array(rows), names, look) for (*_, look), (data, names, rows) in fields.items()]
 		self.groups = [(self.renderer.bake(v), k) for k, v in groups.items()]
 		self.closed = closed
 
@@ -663,11 +666,12 @@ class Scene:
 			rows[:, :4] /= part[3]
 		return sheet[0], rows, self.overlay.light
 
-	def draw(self, view, openness=None, eye=None, time=0.0, part=None, back=0.0):
+	def draw(self, view, openness=None, eye=None, time=0.0, part=None, back=0.0, output=None):
 		"""openness は扉の境界 → 開き具合（0～1。裏から開けた扉は負）。eye は (マス, 向き, 上下) で、移動の途中の値も使える。time は再生の時刻（秒）。
 
 		part は、画像の一部を拡大して描くときの (左, 上, 幅, 高さ)。画像の全体を 1 とする。
 		back は、カメラを視線の反対へ下げる長さ（m）。光の位置と、灯りの選び方は変えない。
+		output は、画面に直接描くときの描画先の番号。省くと、画像を返す。
 		view は、check_view の値なら、セットの環境を重ねて使う。dressed の値なら、そのまま使う。
 		"""
 		view = view if "fall" in view else self.dress(view)
@@ -709,7 +713,7 @@ class Scene:
 		def seen(key):
 			lamps, zone = key
 			return Look(*(zone or (None, None)), sum(1 << k for k, i in enumerate(near) if i in lamps))
-		self.fields = []
+		self.fields = [(data, rows, {m: pictures[n] for m, n in names.items()}, seen(key)) for data, rows, names, key in self.planted]
 		groups = [(baked, np.eye(4), pictures, seen(key)) for baked, key in self.groups]
 		for item, clip, phase in self.moving:
 			groups += self._posed(item, motion.pose(clip, time + phase) if clip else {}, pictures, layout["variants"], seen(self._look(item)))
@@ -727,7 +731,7 @@ class Scene:
 		if part or distance:
 			part = part or (0, 0, 1, 1)
 			lens = Lens.of(lens, part, self.renderer.size[0] / self.renderer.size[1] * part[3] / part[2], distance + back if distance else air.FAR)
-		return self.renderer.draw(groups, lens, light, background, view["texture"]["normal"], sky, sprites=self._sprites(time, sharp, light, seen), tone=tone, time=time, fields=self.fields, overlay=fall)
+		return self.renderer.draw(groups, lens, light, background, view["texture"]["normal"], sky, sprites=self._sprites(time, sharp, light, seen), tone=tone, time=time, fields=self.fields, overlay=fall, output=output)
 
 
 def shows(key, view, slot):

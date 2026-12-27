@@ -50,16 +50,22 @@ def encode(array, layer):
 	return out.getvalue()
 
 
-def load(store, target, variant=None, layer="color"):
-	"""色は 0～1、法線は -1～1、高さはメートルで返す。切り抜いた絵の色は、4 つ目に不透明度を持つ。"""
+def picture(store, target, variant=None, layer="color"):
+	"""生成した画像を、そのまま Pillow の画像で返す。描画に使うだけなら、load より速い。"""
 	path = image_path(store, target, variant, layer)
 	try:
 		with Image.open(path) as image:
-			data = np.asarray(image, float)
+			image.load()
+			return image
 	except FileNotFoundError as e:
 		raise ToolError("not_generated", "画像がまだ生成されていません。dmm generate で作ってください", str(target)) from e
 	except (OSError, ValueError) as e:
 		raise ToolError("image_invalid", f"画像を読めません: {path.name}", str(target)) from e
+
+
+def load(store, target, variant=None, layer="color"):
+	"""色は 0～1、法線は -1～1、高さはメートルで返す。切り抜いた絵の色は、4 つ目に不透明度を持つ。"""
+	data = np.asarray(picture(store, target, variant, layer), float)
 	if layer == "height":
 		return (data / 65535 - 0.5) * HEIGHT_RANGE
 	return data / 255 if layer == "color" else data / 255 * 2 - 1

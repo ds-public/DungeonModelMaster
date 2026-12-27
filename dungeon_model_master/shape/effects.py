@@ -3,7 +3,6 @@
 import numpy as np
 from dungeon_kit import particle
 from dungeon_kit.render import Renderer
-from PIL import Image
 
 from ..assets import links
 from ..assets.store import Target
@@ -58,7 +57,7 @@ class Effect(Model):
 				self.origin = np.array(mounts[on[1]], float)
 		names = textures(self.value)
 		self.layers = {n: i for i, n in enumerate(names)}
-		self.images = [Image.fromarray(images.to_bytes(images.load(store, Target(target.set, "textures", n)))) for n in names]
+		self.images = [images.picture(store, Target(target.set, "textures", n)) for n in names]
 		self.sheets = {}
 		low, high = bounds(self.value)
 		super().__init__(renderer, *((base.pieces, base.pictures, base.lights, base.slots) if base else ([], {})), extra=np.array([low, high]) + self.origin)

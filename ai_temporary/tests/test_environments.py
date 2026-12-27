@@ -26,7 +26,7 @@ from dungeon_model_master.gui import environments as pages, sets, tips  # noqa: 
 
 from test_dungeon import needs_gpu  # noqa: E402
 from conftest import PROJECT, SAMPLE  # noqa: E402
-from test_gui import S, app, gui  # noqa: E402, F401
+from test_gui import S, app, gui, wait  # noqa: E402, F401
 from test_shape import ready  # noqa: E402, F401
 
 IDS = ["ruins", "altar", "dim", "depths", "hall", "abyss", "garden", "shrine"]
@@ -344,7 +344,7 @@ def test_labels_in_order(gui):  # noqa: F811
 
 @needs_gpu
 def test_fall_moves_without_still_parts(gui, dmm, root):  # noqa: F811
-	"""動かないパーツが 1 つもない森でも、降らせる絵と草木が動き続ける。"""
+	"""草木の板をまとめて描く森でも、降らせる絵と草木が動き続ける。"""
 	s, canvas = gui.session, gui.dungeon
 	shutil.copytree(SAMPLE / "assets/forest", root / "assets/forest")
 	assert dmm("generate", "forest")[0] == 0
@@ -355,12 +355,13 @@ def test_fall_moves_without_still_parts(gui, dmm, root):  # noqa: F811
 	gui.tabs.setCurrentIndex(1)
 	canvas.grab()
 	scene, = canvas.scenes.values()
-	assert scene.groups == [] and scene.fall and scene.playing and canvas.player.isActive()
+	assert scene.moving == [] and scene.planted and scene.fall and scene.playing and canvas.player.isActive()
 	gui.lights.fall.setChecked(False)
 	canvas.grab()
 	assert not scene.fall and scene.playing
 	gui.lights.fall.setChecked(True)
 	canvas.grab()
 	before = canvas.time
-	QTest.qWait(200)
-	assert scene.fall["texture"] == ["leaf_green"] and canvas.time > before
+	# 混み合っていると、描き直しが遅れる
+	wait(lambda: canvas.time > before)
+	assert scene.fall["texture"] == ["leaf_green"]

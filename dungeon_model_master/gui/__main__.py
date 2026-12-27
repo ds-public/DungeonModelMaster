@@ -17,6 +17,7 @@ from ..assets.places import STATE, adopt
 from .preferences import preferences
 from .session import Session
 from .tips import Tips
+from .canvas import surface
 from .window import MainWindow
 
 ICON = Path(__file__).with_name("dungeon_model_master.png")
@@ -75,6 +76,7 @@ def main(argv=None):
 	parser.add_argument("--root", help="プロジェクトのフォルダ。省略時は環境変数 DMM_ROOT、なければ画面で選ぶ")
 	args = parser.parse_args(argv)
 	separate()
+	surface()
 	app = QApplication(sys.argv[:1])
 	# 配色と TIPS は、データの場所によらず、ツールのフォルダに覚える
 	settings = preferences()

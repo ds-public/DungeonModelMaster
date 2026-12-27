@@ -123,8 +123,7 @@ class Model:
 		pictures = {}
 		for name in {n for _, m in pieces for n in m.materials} | switched(store, target, part):
 			source = Target(target.set, "textures", name)
-			layers = images.load(store, source), images.load(store, source, layer="normal") * 0.5 + 0.5
-			pictures[name] = tuple(Image.fromarray(images.to_bytes(a)) for a in layers), finish(source.format.fill(store.load(source)))
+			pictures[name] = tuple(images.picture(store, source, layer=layer) for layer in ("color", "normal")), finish(source.format.fill(store.load(source)))
 		return cls(renderer, pieces, pictures, part["lights"], slots, flows=[flow(store, t, store.load(t)) for t in sources])
 
 	@classmethod

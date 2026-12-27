@@ -1,13 +1,17 @@
 """プレビューの描画面。比較中は、変更前と変更後を左右に並べ、同じ操作で動かす。"""
 
 import math
+import sys
 import time
 
+import moderngl
 import numpy as np
 from dungeon_kit import animation as motion
 from dungeon_kit.dungeon import SIDES, STEP, edge_key
+from dungeon_kit.render import Renderer
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QOpenGLContext, QPainter, QPen, QPolygonF, QSurfaceFormat
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from .. import preview
@@ -24,8 +28,25 @@ CLOSEST, ZOOM_STEP = 10.0, 1.2		# 拡大の上限と、ホイールの 1 目盛�
 FARTHEST, BACK_STEP = 5.0, 0.5		# カメラを後ろへ下げる上限と、ホイールの 1 目盛りの長さ（m）
 GRAB = 6		# 試し置きの範囲の外側でも、つかめる幅（画素）
 SLIP = 4		# この距離（画素）を超えて動かすまでは、クリックとみなす
+SAMPLE = 0.5		# 直接描くときに、処理時間を測る間隔（秒）
 WALK = {Qt.Key.Key_W: 0, Qt.Key.Key_Up: 0, Qt.Key.Key_S: 180, Qt.Key.Key_Down: 180, Qt.Key.Key_Q: -90, Qt.Key.Key_E: 90}
 TURN = {Qt.Key.Key_A: -90, Qt.Key.Key_Left: -90, Qt.Key.Key_D: 90, Qt.Key.Key_Right: 90}
+
+
+def surface():
+	"""画面に直接描くための設定。QApplication を作る前に呼ぶ。"""
+	form = QSurfaceFormat()
+	form.setVersion(3, 3)
+	form.setProfile(QSurfaceFormat.OpenGLContextProfile.CoreProfile)
+	QSurfaceFormat.setDefaultFormat(form)
+
+
+def drawable():
+	"""画面に直接描けるか。描けなければ、画像にしてから表示する。"""
+	if QGuiApplication.platformName() in ("offscreen", "minimal"):
+		return False
+	context = QOpenGLContext()
+	return context.create() and context.format().version() >= (3, 3)
 
 
 def to_qimage(image):
@@ -83,15 +104,19 @@ class Canvas(QWidget):
 		for i, store in enumerate(self.session.stores()):
 			try:
 				self.pictures.append(to_qimage(self.render(i, store, size)))
-			except ToolError as e:
-				self.pictures.append(e.message)
-				if len(self.session.stores()) == 1:
-					self.session.again()
-			except (OSError, ValueError, KeyError) as e:
-				self.pictures.append(f"表示できません: {e}")
-				self.session.again()
+			except (ToolError, OSError, ValueError, KeyError) as e:
+				self.pictures.append(self._failed(e))
 		self.elapsed = (time.perf_counter() - start) * 1000
 		self.status.emit(self.describe())
+
+	def _failed(self, error):
+		"""描けなかった理由の文。直った後に、描き直せるようにする。"""
+		if not isinstance(error, ToolError):
+			self.session.again()
+			return f"表示できません: {error}"
+		if len(self.session.stores()) == 1:
+			self.session.again()
+		return error.message
 
 	def describe(self):
 		return f"{self.elapsed:.0f} ms"
@@ -133,8 +158,71 @@ class Canvas(QWidget):
 		pass
 
 
+class Screen(QOpenGLWidget):
+	"""迷宮を直接描く面。描画の環境と描画先だけを持ち、描く内容と操作は view に任せる。
+
+	手順の参考: DungeonFloorMaster dungeon_floor_master/gui/preview.py
+	"""
+
+	def __init__(self, view):
+		super().__init__(view)
+		self.view, self.renderer = view, None
+		self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+	def initializeGL(self):
+		self._close()
+		try:
+			self.renderer = Renderer((64, 64), context=moderngl.create_context(require=330))
+		except Exception as e:
+			# 環境によって、さまざまな例外になる。描いている間は部品を変えられないため、後で切り替える
+			print(f"画面に直接描けないため、画像にして表示します: {e}", file=sys.stderr)
+			QTimer.singleShot(0, self.view, self.view.give_up)
+			return
+		self.context().aboutToBeDestroyed.connect(self._lost)
+
+	def _lost(self):
+		self.makeCurrent()
+		self._close()
+		self.doneCurrent()
+
+	def _close(self):
+		if self.renderer:
+			# 載せたものは、環境がなくなる前に手放す
+			self.view.forget(self.renderer)
+			self.renderer.close()
+			self.renderer = None
+
+	def paintGL(self):
+		if self.renderer:
+			self.view.paint_screen(self.renderer, self.defaultFramebufferObject())
+
+
+class Layer(QWidget):
+	"""直接描いた面の上に重ねる、小さな地図と、表示できない理由。"""
+
+	def __init__(self, view):
+		super().__init__(view)
+		self.view, self.shown = view, None
+		self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+	def show_state(self, state):
+		"""内容が変わったときだけ描き直す。"""
+		if state != self.shown:
+			self.shown = state
+			self.update()
+
+	def paintEvent(self, event):
+		painter = QPainter(self)
+		for text in self.view.pictures:
+			if isinstance(text, str):
+				painter.fillRect(self.rect(), QColor(18, 19, 22))
+				self.view._message(painter, QRectF(self.rect()), text)
+		self.view.overlay(painter)
+		painter.end()
+
+
 class DungeonCanvas(Canvas):
-	"""迷宮の中を歩く表示。
+	"""迷宮の中を歩く表示。画面に直接描く。比較中と、直接描けない環境では、画像にしてから表示する。
 
 	拡大では、画像を引き伸ばさず、見える部分だけを画面の解像度で描き直す。
 	操作の参考: DungeonFloorMaster dungeon_floor_master/gui/preview.py
@@ -150,7 +238,7 @@ class DungeonCanvas(Canvas):
 		super().__init__(session, renderer)
 		self.scenes = {}
 		self.swing, self.travel = {}, None
-		self.clock = QTimer(self, interval=15, timeout=self._tick)
+		self.clock = QTimer(self, timeout=self._tick, timerType=Qt.TimerType.PreciseTimer)
 		self.instant = False
 		# 100% の大きさ、倍率、表示する部分の左上（全体を 1 とする）、カメラを下げた長さ（m）
 		self.canvas, self.zoom, self.corner, self.back = QSize(1, 1), 1.0, (0.0, 0.0), 0.0
@@ -158,10 +246,75 @@ class DungeonCanvas(Canvas):
 		self.hold = None		# 動かしている試し置きの、(始めの offset, 動かした画素)
 		# 松明や草など、続けて再生するもの。paused は「アニメーション停止」、frozen は AI の作業中
 		self.time, self.last, self.paused, self.frozen = 0.0, None, False, False
-		self.player = QTimer(self, interval=33, timeout=self._play)
+		self.player = QTimer(self, timeout=self._play, timerType=Qt.TimerType.PreciseTimer)
+		self.elapsed, self.sampled = 0.0, 0.0		# 処理時間と、それを測った時刻
+		self.screen, self.layer = (Screen(self), Layer(self)) if drawable() else (None, None)
+		self._switch()
+
+	@property
+	def direct(self):
+		"""画面に直接描くか。"""
+		return self.screen is not None and len(self.session.stores()) == 1
+
+	def _switch(self):
+		"""描き方に合わせて、重ねる部品と、描き直す間隔を変える。"""
+		for w in (self.screen, self.layer):
+			if w:
+				w.setVisible(self.direct)
+		# 直接描くときは、画面の更新を待つ分だけ間が空くため、短くして取りこぼさない
+		for timer in (self.clock, self.player):
+			timer.setInterval(8 if self.direct else 16)
+
+	def give_up(self):
+		"""直接描くのをやめ、画像にして表示する。"""
+		for w in (self.screen, self.layer):
+			w.hide()
+			w.deleteLater()
+		self.screen = self.layer = None
+		self.reload()
+
+	def forget(self, renderer):
+		"""renderer に載せたものを手放す。"""
+		self.scenes = {k: s for k, s in self.scenes.items() if s.renderer is not renderer}
+
+	def resizeEvent(self, event):
+		super().resizeEvent(event)
+		for w in (self.screen, self.layer):
+			if w:
+				w.setGeometry(self.rect())
+
+	def redraw(self):
+		if self.direct:
+			self.screen.update()
+		else:
+			super().redraw()
+
+	def paintEvent(self, event):
+		if not self.direct:
+			super().paintEvent(event)
+
+	def paint_screen(self, renderer, output):
+		"""画面に直接描く。output は、描画先の番号。"""
+		if not self.direct:
+			return
+		ratio, began = self.devicePixelRatioF(), time.perf_counter()
+		size = max(1, round(self.width() * ratio)), max(1, round(self.height() * ratio))
+		try:
+			self.pictures = [self.render(0, self.session.stores()[0], size, output)]
+		except (ToolError, OSError, ValueError, KeyError) as e:
+			self.pictures = [self._failed(e)]
+		now = time.perf_counter()
+		if now - self.sampled >= SAMPLE:
+			# GPU が描き終わるまでを測る。待つと遅くなり得るため、表示を変えるときだけ行う
+			renderer.ctx.finish()
+			self.sampled = time.perf_counter()
+			self.elapsed = (self.sampled - began) * 1000
+		self.layer.show_state((self.pictures[0], self.session.view["map"], self._eye(), frozenset(self.closed_doors())))
+		self.status.emit(self.describe())
 
 	def reload(self):
 		self.scenes = {}
+		self._switch()
 		# 比較の始まりと終わりで、1 枚の大きさが変わる
 		self.scroll_to()
 		self.redraw()
@@ -217,15 +370,16 @@ class DungeonCanvas(Canvas):
 		name = self.session.view["set"]
 		if name is None:
 			raise ToolError("empty", "セットがありません。AI に作成を依頼してください")
-		key = str(store.root)
-		if key not in self.scenes:
-			self.scenes[key] = preview.Scene(store, name, self.renderer)
+		key, renderer = str(store.root), self.direct and self.screen.renderer or self.renderer
+		# 載せたものは、ほかの描画の環境では使えない
+		if key not in self.scenes or self.scenes[key].renderer is not renderer:
+			self.scenes[key] = preview.Scene(store, name, renderer)
 		return self.scenes[key]
 
-	def render(self, index, store, size):
+	def render(self, index, store, size, output=None):
 		scene = self.scene(store)
-		self.renderer.resize(size)
-		image = scene.draw(self.session.view, self._openness(scene), self._eye(), self.time, self.part(), self.back)
+		scene.renderer.resize(size)
+		image = scene.draw(self.session.view, self._openness(scene), self._eye(), self.time, self.part(), self.back, output)
 		self.triangles = scene.triangles
 		if index == len(self.session.stores()) - 1:
 			self.noted.emit([text for _, text in scene.notes(self.session.view)])

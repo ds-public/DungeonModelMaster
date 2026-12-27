@@ -2,6 +2,7 @@
 
 import datetime
 import math
+import time
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
@@ -15,10 +16,10 @@ from ..assets import formats, placing
 from ..assets.store import Target, parse_target
 from ..errors import ToolError
 from . import theme, tips
-from .canvas import thumbnail
 from .fields import Choice, Decimal, Whole
 from .qt_dialogs import ColorDialog
 from .stage import Flow
+from .thumbs import Thumbs
 
 KIND_NAMES = {"parts": "パーツ", "textures": "テクスチャ", "animations": "アニメーション", "particles": "パーティクル"}
 # パーツの種類のタブ → 含める種類。どの種類も、どれか 1 つに入れる
@@ -36,6 +37,10 @@ SLOT_OF = {"wall": "walls", "doorWall": "doorWall", "door": "door", "pillar": "p
 def _labels(value):
 	"""[表示用の名前, 説明]。"""
 	return [value.get(k, "") for k in formats.LABELS]
+
+
+# 縮小画像を 1 つ作った後に空ける時間（ミリ秒）と、控えを続けて読む時間（秒）
+REST, SPAN = 50, 0.004
 
 
 class GroupTabs(QWidget):
@@ -114,8 +119,8 @@ class AssetList(QWidget):
 		box.addWidget(self.environments, 1)
 		tips.watch(self.sets.view())
 		tips.put(self.search.findChild(QToolButton), tips.CLEAR)
-		# 縮小画像は、操作を止めないよう 1 つずつ作る
-		self.waiting, self.icons = [], {}
+		# 縮小画像は、操作を止めないよう 1 つずつ作る。icons は、対象 → (控えの名前, 絵)
+		self.waiting, self.icons, self.thumbs = [], {}, Thumbs(session, renderer)
 		self.painter = QTimer(self, interval=0, timeout=self._paint)
 		session.reloaded.connect(self.reload)
 		session.selected.connect(self._mark)
@@ -128,6 +133,7 @@ class AssetList(QWidget):
 		self.items.blockSignals(True)
 		self.items.clear()
 		self.waiting = []
+		self.thumbs.forget()
 		order = list(KIND_NAMES)
 		for target in sorted((t for t in store.targets(name) if t.kind in order), key=lambda t: order.index(t.kind)) if name else []:
 			try:
@@ -144,14 +150,14 @@ class AssetList(QWidget):
 			self.items.addItem(item)
 			self._label(item)
 			if str(target) in self.icons:
-				item.setIcon(self.icons[str(target)])
+				item.setIcon(self.icons[str(target)][1])
 			self.waiting.append(str(target))
 			if str(target) == self.session.view["selected"]:
 				self.items.setCurrentItem(item)
 		self.items.blockSignals(False)
 		self.guide.setText("" if self.items.count() else "このパーツセットは空です。AI にパーツの作成を頼むか、下の「パーツを追加…」で追加してください。空のままでは、書き出せません。" if name else "パーツセットがありません。上の「⋯」から追加するか、AI に作成を頼んでください。")
 		self.filter()
-		self.painter.start()
+		self.painter.start(0)
 
 	def _list_sets(self):
 		"""表示用の名前で並べる。名前のないものは ID で示し、同じ名前が複数あれば ID を添える。"""
@@ -220,15 +226,26 @@ class AssetList(QWidget):
 		return [self.items.item(i) for i in range(self.items.count())]
 
 	def _paint(self):
-		if not self.waiting:
+		"""控えのあるものは続けて出し、ないものは 1 つ作るたびに、プレビューを描く間を空ける。"""
+		began, made = time.perf_counter(), False
+		while self.waiting and not made and time.perf_counter() - began < SPAN:
+			name = self.waiting.pop(0)
+			target = parse_target(name)
+			key = self.thumbs.key(target)
+			if key and self.icons.get(name, ("",))[0] == key:
+				continue
+			picture = self.thumbs.load(key)
+			if picture is None:
+				picture, made = self.thumbs.make(target, key), True
+			for item in self._each():
+				if item.data(Qt.ItemDataRole.UserRole) == name and picture is not None:
+					self.icons[name] = key, QIcon(QPixmap.fromImage(picture))
+					item.setIcon(self.icons[name][1])
+		if self.waiting:
+			self.painter.start(REST if made else 0)
+		else:
 			self.painter.stop()
-			return
-		name = self.waiting.pop(0)
-		picture = thumbnail(self.renderer, self.session.store, parse_target(name))
-		for item in self._each():
-			if item.data(Qt.ItemDataRole.UserRole) == name and picture is not None:
-				self.icons[name] = QIcon(QPixmap.fromImage(picture))
-				item.setIcon(self.icons[name])
+			self.thumbs.trim()
 
 	def filter(self):
 		kind, words = self.kind.currentData(), self.search.text().lower().split()
