@@ -5,6 +5,7 @@
 *.bat text eol=crlf
 
 *.png binary
+*.ico binary
 *.fbx binary
 *.whl binary
 *.jpg binary
